@@ -179,7 +179,8 @@ def test_load_omm_catalog_and_target_manager_obstruct_cooldown(tmp_path) -> None
     assert set(catalog.keys()) == {44713, 44714}
 
     t0 = ts.from_datetime(datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc))
-    observer_cfg = ObserverConfig(lat_deg=0.0, lon_deg=10.0, elevation_m=0.0)
+    # Subpoint of synthetic STARLINK-1001 at t0 so both test satellites enter bounds
+    observer_cfg = ObserverConfig(lat_deg=53.15, lon_deg=-150.36, elevation_m=0.0)
 
     # Full sky above horizon so synthetic satellites can be verified cleanly
     bounds = WorkspaceBounds(
