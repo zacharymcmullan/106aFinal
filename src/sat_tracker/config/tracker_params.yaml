@@ -1,0 +1,75 @@
+ephemeris_manager_node:
+  ros__parameters:
+    # Observer site coordinates (default: Berkeley, CA — update for your room)
+    observer_lat_deg: 37.8719
+    observer_lon_deg: -122.2585
+    observer_elevation_m: 50.0
+
+    # Offline-first CelesTrak OMM CSV caching
+    celestrak_url: "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=csv"
+    cache_file_path: "~/.cache/sat_tracker/starlink.csv"
+    cache_ttl_hours: 12.0
+    download_timeout_s: 10.0
+    offline_only: false
+
+    # Local ENU angular workspace bounds (supports 360/0 North wraparound, e.g. 310 -> 50)
+    el_min_deg: 20.0
+    el_max_deg: 82.0
+    az_min_deg: 310.0
+    az_max_deg: 50.0
+
+    # Two-stage filtering funnel
+    lookahead_window_s: 1200.0        # 20 minutes
+    lookahead_samples: 61             # 20 s resolution across 20 min
+    shortlist_refresh_interval_s: 120.0
+    min_remaining_arc_s: 30.0
+    arc_estimate_horizon_s: 600.0
+    arc_estimate_step_s: 5.0
+
+    # Target selection, ranking, and obstruction failover
+    blacklist_ttl_s: 120.0
+    obstruct_cooldown_s: 2.5
+    failover_min_separation_deg: 25.0
+    zenith_avoidance_deg: 75.0
+    weight_remaining_duration: 1.0
+    weight_slew_angle: 0.5
+    weight_zenith_penalty: 0.5
+    weight_failover_separation: 2.0
+
+    # Publishing rates
+    publish_rate_hz: 20.0
+    status_rate_hz: 2.0
+
+    # Rehearsal / time-warp support
+    use_sim_time_offset: false
+    sim_time_offset_s: 0.0
+    time_scale: 1.0
+
+
+pointing_controller_node:
+  ros__parameters:
+    # Room calibration: yaw rotation from ENU (+X=East, +Y=North) to UR7e base_link
+    base_yaw_offset_deg: 0.0
+
+    # Independent Az/El soft limits (match or tighten ephemeris bounds)
+    az_min_deg: 310.0
+    az_max_deg: 50.0
+    el_min_deg: 20.0
+    el_max_deg: 82.0
+
+    # Conservative joint limits (rad or deg — used in Step 2)
+    pan_min_deg: -160.0
+    pan_max_deg: 160.0
+    tilt_min_deg: -85.0
+    tilt_max_deg: 5.0
+
+    # Watchdog & motion
+    watchdog_timeout_s: 0.5
+    control_rate_hz: 20.0
+    slew_max_joint_speed_deg_s: 45.0
+    slew_settle_tolerance_deg: 1.0
+
+    # Laser I/O (ur_msgs/srv/SetIO)
+    dry_run_io: true
+    laser_io_fun: 1
+    laser_io_pin: 0
