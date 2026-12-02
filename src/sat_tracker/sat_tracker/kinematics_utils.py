@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Mapping, Sequence
 
-from sat_tracker.satellite_selector import enu_from_az_el
+from sat_tracker.satellite_selector import WorkspaceBounds, enu_from_az_el
 
 UR_JOINT_NAMES: tuple[str, ...] = (
     "shoulder_pan_joint",
@@ -74,7 +74,6 @@ class PointingConfig:
     slew_settle_tolerance_deg: float = 1.0
     slew_switch_threshold_deg: float = 5.0
     slew_interrupt_threshold_deg: float = 15.0
-    slew_stall_timeout_s: float = 0.5
     min_slew_duration_s: float = 0.25
     tracking_replan_interval_s: float = 2.0
     tracking_horizon_s: float = 3.0
@@ -159,22 +158,22 @@ def clamp_az_el(
         el = limits.el_max_deg
 
     az = az_deg % 360.0
-    if (limits.az_max_deg - limits.az_min_deg) >= 360.0:
+    az_bounds = WorkspaceBounds(
+        el_min_deg=-90.0,
+        el_max_deg=90.0,
+        az_min_deg=limits.az_min_deg,
+        az_max_deg=limits.az_max_deg,
+    )
+    if az_bounds.contains(az, 0.0):
         return az, el, clamped
 
     az_min = limits.az_min_deg % 360.0
     az_max = limits.az_max_deg % 360.0
-    if az_min <= az_max:
-        in_az = az_min <= az <= az_max
-    else:
-        in_az = az >= az_min or az <= az_max
-
-    if not in_az:
-        d_min = abs(_angular_diff_deg(az, az_min))
-        d_max = abs(_angular_diff_deg(az, az_max))
-        if min(d_min, d_max) > eps_deg:
-            clamped = True
-        az = az_min if d_min <= d_max else az_max
+    d_min = abs(_angular_diff_deg(az, az_min))
+    d_max = abs(_angular_diff_deg(az, az_max))
+    if min(d_min, d_max) > eps_deg:
+        clamped = True
+    az = az_min if d_min <= d_max else az_max
 
     return az, el, clamped
 
@@ -251,6 +250,8 @@ def solve_turret_ik(
     v_enu_safe = enu_from_az_el(clamped_az, clamped_el)
     v_base = enu_to_base_link(v_enu_safe, base_yaw_offset_deg)
 
+    # With shoulder_lift=-90 deg, elbow=+90 deg, wrist_2=+90 deg, wrist_3=0 deg:
+    # pan = atan2(y_base, x_base) aims azimuth; wrist_1 = -elevation pitches tool0 +Z up.
     raw_pan_rad = math.atan2(v_base[1], v_base[0])
     horiz = math.hypot(v_base[0], v_base[1])
     el_base_rad = math.atan2(v_base[2], horiz)
@@ -323,9 +324,11 @@ def extract_ordered_joints(
 
 
 def ur7e_tool0_z_in_base(q: Sequence[float]) -> tuple[float, float, float]:
-    """Exact UR5e/UR7e forward kinematics for tool0 +Z unit axis in base_link."""
-    d = (0.1625, 0.0, 0.0, 0.1333, 0.0997, 0.0996)
-    a = (0.0, -0.425, -0.3922, 0.0, 0.0, 0.0)
+    """Exact UR5e/UR7e forward kinematics for tool0 +Z unit axis in base_link.
+
+    Link lengths (d, a) do not affect orientation, so only DH twist angles alpha
+    and joint angles q are required to compute tool0 +Z.
+    """
     alpha = (math.pi / 2.0, 0.0, 0.0, math.pi / 2.0, -math.pi / 2.0, 0.0)
 
     # base_link -> base_link_inertia has R_z(pi)
@@ -334,7 +337,7 @@ def ur7e_tool0_z_in_base(q: Sequence[float]) -> tuple[float, float, float]:
         [0.0, -1.0, 0.0],
         [0.0, 0.0, 1.0],
     ]
-    for qi, _di, _ai, ali in zip(q, d, a, alpha):
+    for qi, ali in zip(q, alpha):
         ct, st = math.cos(qi), math.sin(qi)
         ca, sa = math.cos(ali), math.sin(ali)
         step = [
@@ -394,8 +397,6 @@ class PointingStateMachine:
     _filtered_omega_enu: tuple[float, float, float] = (0.0, 0.0, 0.0)
     _active_slew_deadline_mono_s: float | None = None
     _active_slew_target: tuple[float, float, float, float, float, float] | None = None
-    _slew_motion_ref_joints: tuple[float, float, float, float, float, float] | None = None
-    _slew_motion_ref_mono_s: float | None = None
     _last_track_cmd_mono_s: float | None = None
 
     def update_joint_states(
@@ -425,8 +426,6 @@ class PointingStateMachine:
         self._filtered_omega_enu = (0.0, 0.0, 0.0)
         self._active_slew_deadline_mono_s = None
         self._active_slew_target = None
-        self._slew_motion_ref_joints = None
-        self._slew_motion_ref_mono_s = None
         self._last_track_cmd_mono_s = None
 
     def _issue_slew(
@@ -443,8 +442,6 @@ class PointingStateMachine:
         )
         self._active_slew_target = q_target
         self._active_slew_deadline_mono_s = now_mono_s + duration
-        self._slew_motion_ref_joints = q_current
-        self._slew_motion_ref_mono_s = now_mono_s
         self._last_track_cmd_mono_s = None
         return TrajectoryCommand(
             points=(
@@ -459,14 +456,18 @@ class PointingStateMachine:
     def _build_tracking_trajectory(
         self,
         v_unit_enu: tuple[float, float, float],
+        q_desired: tuple[float, float, float, float, float, float],
         q_current: tuple[float, float, float, float, float, float],
         now_mono_s: float,
     ) -> TrajectoryCommand:
-        assert self._last_target_mono_s is not None
         step_s = max(0.1, self.config.tracking_step_s)
         horizon_s = max(step_s * 2.0, self.config.tracking_horizon_s)
         n_steps = max(2, int(round(horizon_s / step_s)))
-        age_s = max(0.0, min(0.25, now_mono_s - self._last_target_mono_s))
+        age_s = (
+            max(0.0, min(0.25, now_mono_s - self._last_target_mono_s))
+            if self._last_target_mono_s is not None
+            else 0.0
+        )
         max_speed_rad_s = math.radians(max(1.0, self.config.slew_max_joint_speed_deg_s))
 
         knots: list[tuple[float, float, float, float, float, float]] = []
@@ -480,9 +481,12 @@ class PointingStateMachine:
                 limits=self.config.limits,
                 current_pan_rad=prev_pan,
             )
-            assert sol_k is not None
-            knots.append(sol_k.joint_positions)
-            prev_pan = sol_k.pan_rad
+            if sol_k is None:
+                fallback = knots[-1] if knots else q_desired
+                knots.append(fallback)
+            else:
+                knots.append(sol_k.joint_positions)
+                prev_pan = sol_k.pan_rad
 
         points: list[TrajectoryPoint] = []
         for k in range(1, n_steps + 1):
@@ -609,7 +613,8 @@ class PointingStateMachine:
                 sin_theta = math.sqrt(cx * cx + cy * cy + cz * cz)
                 theta = math.atan2(sin_theta, dot)
 
-                if math.degrees(theta) > self.config.slew_switch_threshold_deg:
+                if dt < 0.0 or math.degrees(theta) > self.config.slew_switch_threshold_deg:
+                    # Reset velocity filter on target jumps or backward timestamp resets
                     self._filtered_omega_enu = (0.0, 0.0, 0.0)
                     self._prev_target_unit_enu = v_unit_enu
                     self._prev_target_unit_sample_s = sample_s
@@ -651,32 +656,17 @@ class PointingStateMachine:
                 self.state = ControllerState.TRACKING
                 self._active_slew_deadline_mono_s = None
                 self._active_slew_target = None
-                self._slew_motion_ref_joints = None
-                self._slew_motion_ref_mono_s = None
             else:
-                if (
-                    self._slew_motion_ref_joints is None
-                    or max_joint_error_deg(q_current, self._slew_motion_ref_joints)
-                    > 0.15
-                ):
-                    self._slew_motion_ref_joints = q_current
-                    self._slew_motion_ref_mono_s = now_mono_s
-
-                stalled_or_finished = (
-                    self._slew_motion_ref_mono_s is not None
-                    and (now_mono_s - self._slew_motion_ref_mono_s)
-                    >= self.config.slew_stall_timeout_s
-                    and (
-                        self._active_slew_deadline_mono_s is None
-                        or now_mono_s >= self._active_slew_deadline_mono_s
-                    )
-                )
                 target_switched = (
                     self._active_slew_target is None
                     or max_joint_error_deg(self._active_slew_target, q_desired)
                     > self.config.slew_interrupt_threshold_deg
                 )
-                need_reissue = target_switched or stalled_or_finished
+                deadline_expired = (
+                    self._active_slew_deadline_mono_s is None
+                    or now_mono_s >= (self._active_slew_deadline_mono_s + 0.5)
+                )
+                need_reissue = target_switched or deadline_expired
                 traj = (
                     self._issue_slew(q_current, q_desired, now_mono_s)
                     if need_reissue
@@ -722,6 +712,7 @@ class PointingStateMachine:
         self._last_track_cmd_mono_s = now_mono_s
         traj = self._build_tracking_trajectory(
             v_unit_enu=v_unit_enu,
+            q_desired=q_desired,
             q_current=q_current,
             now_mono_s=now_mono_s,
         )

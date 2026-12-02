@@ -149,7 +149,6 @@ class EphemerisManagerNode(Node):
         self._last_refresh_mono_s = 0.0
         self._last_refresh_sim_s = 0.0
         self._last_status_mono_s = 0.0
-        self._last_event = "startup"
 
         # Load catalog and build initial shortlist synchronously at startup
         self._load_and_build_shortlist(initial=True)
@@ -292,7 +291,6 @@ class EphemerisManagerNode(Node):
             1.0 / self._status_rate_hz
         ):
             self._last_status_mono_s = now_mono
-            self._last_event = result.event
             self._publish_status(
                 sim_unix=sim_unix,
                 obs=result.observation,

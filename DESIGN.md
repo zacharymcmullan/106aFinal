@@ -101,14 +101,14 @@ Calibrated for the **UC Berkeley EECS 106A lab** (`37.87493° N, 122.25783° W, 
 
 ### 4.3 Four-State Safety Machine (`/pointing_controller/state`)
 - **`IDLE`**: Waiting for robot joint feedback / satellite target, or no satellite in bounds. Laser **OFF**.
-- **`SLEWING`**: Moving smoothly to a newly acquired satellite at up to `45 deg/s` until all joints settle within `1.0°`. Laser **OFF**.
+- **`SLEWING`**: Moving smoothly to a newly acquired satellite at up to `25 deg/s` until all joints settle within `1.0°`. Laser **OFF**.
 - **`TRACKING`**: Following the satellite across the ceiling. Laser **ON** (or logged via `dry_run_io:=true`). If a new satellite is picked > `5°` away, immediately drops back to `SLEWING` (laser **OFF**).
-- **`FAULT`**: Triggered if `/joint_states` or `/sat_tracker/target_vector` stops updating for more than `0.5 s`. Immediately shuts the laser **OFF** and stops commanding motion until data resumes.
+- **`FAULT`**: Triggered if `/joint_states` or `/sat_tracker/target_vector` stops updating for more than `1.5 s`. Immediately shuts the laser **OFF** and stops commanding motion until data resumes.
 
 ### 4.4 How Motion Was Smoothed (Eliminating Jerkiness)
 Early testing showed micro-stuttering during both `TRACKING` and `SLEWING`. Three fixes resolved this:
-1. **Single-shot `SLEWING`:** Instead of re-sending trajectories on an internal timer (which interrupted the robot whenever the teach pendant speed slider was below 100%), `SLEWING` sends **one** trajectory and lets `scaled_joint_trajectory_controller` finish smoothly. It only re-issues if the target jumps by `> 15°` (e.g., obstruction switch) or the arm stalls for `0.5 s`.
-2. **Smooth 3D angular-velocity estimation:** When a fresh `/sat_tracker/target_vector` arrives, the controller estimates the satellite's 3D angular velocity in ENU space and smooths it with a low-pass filter (`velocity_smoothing_alpha: 0.25`), preventing `0` / `2x` velocity spikes.
+1. **Single-shot `SLEWING`:** `SLEWING` sends **one** trajectory and lets `scaled_joint_trajectory_controller` finish smoothly, only re-issuing if the target jumps by `> 15°` (e.g., obstruction switch) or `0.5 s` after the expected slew duration expires.
+2. **Smooth 3D angular-velocity estimation:** When a fresh `/sat_tracker/target_vector` arrives (using message timestamps and ignoring `< 0.02 s` bursts), the controller estimates the satellite's 3D angular velocity in ENU space and smooths it with a low-pass filter, preventing velocity spikes.
 3. **Continuous multi-point `TRACKING` splines:** Safety and watchdog checks run at `20 Hz`, while `TRACKING` predicts the satellite's curved path over the next `3.0 s` (`6` waypoints spaced `0.5 s` apart via Rodrigues' great-circle rotation) and sends **one continuous multi-point spline** every `2.0 s` (`tracking_replan_interval_s: 2.0`), or earlier only if error exceeds `1.5°`. That avoids interrupting `scaled_joint_trajectory_controller` at 2–20 Hz. *(Tip: keep the teach-pendant speed slider at `100%` during `1x` tracking so `scaled_joint_trajectory_controller` matches true satellite speed without falling behind; software limits already cap slew speed.)*
 
 ---

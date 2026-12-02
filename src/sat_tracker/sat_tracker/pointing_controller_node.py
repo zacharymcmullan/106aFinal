@@ -41,7 +41,7 @@ class PointingControllerNode(Node):
     def __init__(self) -> None:
         super().__init__("pointing_controller_node")
 
-        # Declare parameters matching config/tracker_params.yaml
+        # Fallback defaults (overridden by config/tracker_params.yaml)
         self.declare_parameter("base_yaw_offset_deg", 0.0)
 
         self.declare_parameter("az_min_deg", 310.0)
@@ -56,18 +56,11 @@ class PointingControllerNode(Node):
 
         self.declare_parameter("watchdog_timeout_s", 1.5)
         self.declare_parameter("control_rate_hz", 20.0)
-        self.declare_parameter("slew_max_joint_speed_deg_s", 45.0)
-        self.declare_parameter("max_target_angular_speed_deg_s", 15.0)
+        self.declare_parameter("slew_max_joint_speed_deg_s", 25.0)
         self.declare_parameter("slew_settle_tolerance_deg", 1.0)
         self.declare_parameter("slew_switch_threshold_deg", 5.0)
-        self.declare_parameter("slew_interrupt_threshold_deg", 15.0)
-        self.declare_parameter("slew_stall_timeout_s", 0.5)
-        self.declare_parameter("min_slew_duration_s", 0.25)
         self.declare_parameter("tracking_replan_interval_s", 2.0)
         self.declare_parameter("tracking_horizon_s", 3.0)
-        self.declare_parameter("tracking_step_s", 0.5)
-        self.declare_parameter("tracking_replan_error_deg", 1.5)
-        self.declare_parameter("velocity_smoothing_alpha", 0.25)
 
         self.declare_parameter("dry_run_io", True)
         self.declare_parameter("laser_io_fun", 1)
@@ -104,38 +97,17 @@ class PointingControllerNode(Node):
             slew_max_joint_speed_deg_s=float(
                 self.get_parameter("slew_max_joint_speed_deg_s").value
             ),
-            max_target_angular_speed_deg_s=float(
-                self.get_parameter("max_target_angular_speed_deg_s").value
-            ),
             slew_settle_tolerance_deg=float(
                 self.get_parameter("slew_settle_tolerance_deg").value
             ),
             slew_switch_threshold_deg=float(
                 self.get_parameter("slew_switch_threshold_deg").value
             ),
-            slew_interrupt_threshold_deg=float(
-                self.get_parameter("slew_interrupt_threshold_deg").value
-            ),
-            slew_stall_timeout_s=float(
-                self.get_parameter("slew_stall_timeout_s").value
-            ),
-            min_slew_duration_s=float(
-                self.get_parameter("min_slew_duration_s").value
-            ),
             tracking_replan_interval_s=float(
                 self.get_parameter("tracking_replan_interval_s").value
             ),
             tracking_horizon_s=float(
                 self.get_parameter("tracking_horizon_s").value
-            ),
-            tracking_step_s=float(
-                self.get_parameter("tracking_step_s").value
-            ),
-            tracking_replan_error_deg=float(
-                self.get_parameter("tracking_replan_error_deg").value
-            ),
-            velocity_smoothing_alpha=float(
-                self.get_parameter("velocity_smoothing_alpha").value
             ),
         )
 
@@ -314,8 +286,13 @@ class PointingControllerNode(Node):
             req.fun = int(self._laser_io_fun)
             req.pin = int(self._laser_io_pin)
             req.state = 0.0
-            self._set_io_client.call_async(req)
+            future = self._set_io_client.call_async(req)
             self._last_laser_on = False
+            if rclpy.ok():
+                try:
+                    rclpy.spin_until_future_complete(self, future, timeout_sec=0.3)
+                except Exception:  # pragma: no cover - best-effort shutdown guard
+                    pass
 
 
 def main(args=None) -> None:

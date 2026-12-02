@@ -521,23 +521,13 @@ class TargetManager:
         catalog: dict[int, EarthSatellite],
         shortlist: dict[int, EarthSatellite],
     ) -> None:
-        """Replace catalog and shortlist atomically."""
+        """Replace catalog and shortlist without dropping the active target."""
         self.catalog = catalog
-        self.shortlist = shortlist
-        # Keep active_norad_id valid if it's still in catalog
+        self.shortlist = dict(shortlist)
+        # Keep active_norad_id in shortlist until it naturally exits bounds or is obstructed
         if self.active_norad_id is not None and self.active_norad_id in catalog:
-            if self.active_norad_id not in shortlist:
+            if self.active_norad_id not in self.shortlist:
                 self.shortlist[self.active_norad_id] = catalog[self.active_norad_id]
-
-    def set_shortlist(self, shortlist: dict[int, EarthSatellite]) -> None:
-        """Replace shortlist while keeping any currently tracked satellite."""
-        self.shortlist = shortlist
-        if (
-            self.active_norad_id is not None
-            and self.active_norad_id in self.catalog
-            and self.active_norad_id not in self.shortlist
-        ):
-            self.shortlist[self.active_norad_id] = self.catalog[self.active_norad_id]
 
     def _prune_blacklist(self, now_sim_s: float) -> None:
         expired = [nid for nid, exp in self.blacklist.items() if exp <= now_sim_s]

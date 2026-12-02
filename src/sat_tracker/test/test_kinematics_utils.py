@@ -269,7 +269,6 @@ def test_slew_single_shot_and_tracking_replan_interval() -> None:
         ),
         control_rate_hz=20.0,
         slew_max_joint_speed_deg_s=45.0,
-        slew_stall_timeout_s=0.5,
         tracking_replan_interval_s=2.0,
         tracking_horizon_s=3.0,
         tracking_step_s=0.5,
@@ -279,17 +278,17 @@ def test_slew_single_shot_and_tracking_replan_interval() -> None:
     lift, elbow, w2, w3 = DEFAULT_ELEVATED_POSTURE_RAD
     v_target = enu_from_az_el(0.0, 60.0)  # pan = 31 deg
 
-    # Start at pan = 121 deg (90 deg away -> ~2s nominal duration)
+    # Start at pan = 121 deg (90 deg away -> 2.0s nominal duration, 2.5s with grace buffer)
     sm.update_joint_states((math.radians(121.0), lift, elbow, math.radians(-60.0), w2, w3), 1.0)
     sm.update_target_vector(v_target, 1.0)
     out_start = sm.step(1.0)
     assert out_start.state == ControllerState.SLEWING
     assert out_start.trajectory is not None
 
-    # Simulate slow pendant speed slider: arm is still moving past the 2s mark -> must NOT re-issue!
-    for i in range(1, 35):
-        t = 1.0 + i * 0.1
-        pan_now = 121.0 - i * 2.0  # 20 deg/s (< 45 deg/s)
+    # During the slew + 0.5s grace buffer -> must NOT re-issue!
+    for i in range(1, 25):
+        t = 1.0 + i * 0.1  # up to 3.4s (< 1.0 + 2.0 + 0.5 = 3.5s)
+        pan_now = 121.0 - i * 3.5
         sm.update_joint_states((math.radians(pan_now), lift, elbow, math.radians(-60.0), w2, w3), t)
         sm.update_target_vector(v_target, t)
         out_mid = sm.step(t)
@@ -356,3 +355,42 @@ def test_queued_target_burst_does_not_spike_angular_velocity() -> None:
     assert out.state == ControllerState.TRACKING
     assert out.trajectory is not None
     assert abs(out.trajectory.points[0].velocities[0]) < 1e-6
+
+
+def test_backward_target_stamp_resets_velocity_filter_cleanly() -> None:
+    cfg = PointingConfig(
+        base_yaw_offset_deg=59.0,
+        limits=PointingLimits(
+            az_min_deg=211.0,
+            az_max_deg=31.0,
+            el_min_deg=50.0,
+            el_max_deg=82.0,
+            pan_min_deg=0.0,
+            pan_max_deg=180.0,
+        ),
+        tracking_replan_interval_s=0.25,
+    )
+    sm = PointingStateMachine(cfg)
+    lift, elbow, w2, w3 = DEFAULT_ELEVATED_POSTURE_RAD
+    q_cur = (math.radians(31.0), lift, elbow, math.radians(-60.0), w2, w3)
+
+    # Seed non-zero velocity at stamp=100.0 -> 100.1
+    sm.update_joint_states(q_cur, 1.0)
+    sm.update_target_vector(enu_from_az_el(0.0, 60.0), now_mono_s=1.0, msg_stamp_s=100.0)
+    sm.step(1.0)
+    sm.update_joint_states(q_cur, 1.1)
+    sm.update_target_vector(enu_from_az_el(359.5, 60.0), now_mono_s=1.1, msg_stamp_s=100.1)
+    sm.step(1.1)
+    assert sm._filtered_omega_enu != (0.0, 0.0, 0.0)
+
+    # Backward stamp jump (e.g. publisher restarted at stamp=10.0) resets cleanly instead of wedging
+    sm.update_joint_states(q_cur, 1.2)
+    sm.update_target_vector(enu_from_az_el(359.5, 60.0), now_mono_s=1.2, msg_stamp_s=10.0)
+    sm.step(1.2)
+    assert sm._filtered_omega_enu == (0.0, 0.0, 0.0)
+
+    # Subsequent forward sample from stamp=10.0 -> 10.1 resumes velocity estimation
+    sm.update_joint_states(q_cur, 1.3)
+    sm.update_target_vector(enu_from_az_el(359.0, 60.0), now_mono_s=1.3, msg_stamp_s=10.1)
+    sm.step(1.3)
+    assert sm._filtered_omega_enu != (0.0, 0.0, 0.0)
