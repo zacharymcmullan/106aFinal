@@ -67,13 +67,19 @@ class PointingConfig:
 
     base_yaw_offset_deg: float = 0.0
     limits: PointingLimits = field(default_factory=PointingLimits)
-    watchdog_timeout_s: float = 0.5
+    watchdog_timeout_s: float = 1.5
     control_rate_hz: float = 20.0
     slew_max_joint_speed_deg_s: float = 45.0
+    max_target_angular_speed_deg_s: float = 15.0
     slew_settle_tolerance_deg: float = 1.0
     slew_switch_threshold_deg: float = 5.0
+    slew_interrupt_threshold_deg: float = 15.0
+    slew_stall_timeout_s: float = 0.5
     min_slew_duration_s: float = 0.25
-    tracking_lookahead_s: float = 0.40
+    tracking_replan_interval_s: float = 2.0
+    tracking_horizon_s: float = 3.0
+    tracking_step_s: float = 0.5
+    tracking_replan_error_deg: float = 1.5
     velocity_smoothing_alpha: float = 0.25
 
 
@@ -91,12 +97,19 @@ class TurretSolution:
 
 
 @dataclass(frozen=True)
-class TrajectoryCommand:
-    """Pure-Python representation of a JointTrajectory setpoint."""
+class TrajectoryPoint:
+    """Single waypoint inside a TrajectoryCommand."""
 
     positions: tuple[float, float, float, float, float, float]
     velocities: tuple[float, float, float, float, float, float]
     time_from_start_s: float
+
+
+@dataclass(frozen=True)
+class TrajectoryCommand:
+    """Pure-Python representation of a multi-point JointTrajectory."""
+
+    points: tuple[TrajectoryPoint, ...]
 
 
 @dataclass(frozen=True)
@@ -337,6 +350,32 @@ def ur7e_tool0_z_in_base(q: Sequence[float]) -> tuple[float, float, float]:
     return (r[0][2], r[1][2], r[2][2])
 
 
+def rodrigues_rotate(
+    v: Sequence[float], omega_rad_s: Sequence[float], dt_s: float
+) -> tuple[float, float, float]:
+    """Rotate unit vector v around angular velocity vector omega_rad_s over dt_s."""
+    vx, vy, vz = float(v[0]), float(v[1]), float(v[2])
+    wx, wy, wz = float(omega_rad_s[0]), float(omega_rad_s[1]), float(omega_rad_s[2])
+    speed = math.sqrt(wx * wx + wy * wy + wz * wz)
+    if speed < 1e-9 or dt_s <= 0.0:
+        return (vx, vy, vz)
+    phi = speed * dt_s
+    kx, ky, kz = wx / speed, wy / speed, wz / speed
+    c = math.cos(phi)
+    s = math.sin(phi)
+    k_dot_v = kx * vx + ky * vy + kz * vz
+    cx = ky * vz - kz * vy
+    cy = kz * vx - kx * vz
+    cz = kx * vy - ky * vx
+    rx = vx * c + cx * s + kx * k_dot_v * (1.0 - c)
+    ry = vy * c + cy * s + ky * k_dot_v * (1.0 - c)
+    rz = vz * c + cz * s + kz * k_dot_v * (1.0 - c)
+    norm = math.sqrt(rx * rx + ry * ry + rz * rz)
+    if norm <= 0.0:
+        return (vx, vy, vz)
+    return (rx / norm, ry / norm, rz / norm)
+
+
 @dataclass
 class PointingStateMachine:
     """State machine managing IDLE / SLEWING / TRACKING / FAULT and laser gating."""
@@ -347,20 +386,17 @@ class PointingStateMachine:
     _last_joint_mono_s: float | None = None
     _last_target_enu: tuple[float, float, float] | None = None
     _last_target_mono_s: float | None = None
+    _last_target_sample_s: float | None = None
     _last_target_seq: int = 0
     _last_processed_target_seq: int = 0
-    _prev_desired_joints: tuple[float, float, float, float, float, float] | None = None
-    _prev_desired_mono_s: float | None = None
-    _filtered_vel: tuple[float, float, float, float, float, float] = (
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-    )
+    _prev_target_unit_enu: tuple[float, float, float] | None = None
+    _prev_target_unit_sample_s: float | None = None
+    _filtered_omega_enu: tuple[float, float, float] = (0.0, 0.0, 0.0)
     _active_slew_deadline_mono_s: float | None = None
     _active_slew_target: tuple[float, float, float, float, float, float] | None = None
+    _slew_motion_ref_joints: tuple[float, float, float, float, float, float] | None = None
+    _slew_motion_ref_mono_s: float | None = None
+    _last_track_cmd_mono_s: float | None = None
 
     def update_joint_states(
         self,
@@ -371,18 +407,27 @@ class PointingStateMachine:
         self._last_joint_mono_s = now_mono_s
 
     def update_target_vector(
-        self, v_enu: tuple[float, float, float], now_mono_s: float
+        self,
+        v_enu: tuple[float, float, float],
+        now_mono_s: float,
+        msg_stamp_s: float | None = None,
     ) -> None:
         self._last_target_enu = v_enu
         self._last_target_mono_s = now_mono_s
+        self._last_target_sample_s = (
+            msg_stamp_s if msg_stamp_s is not None else now_mono_s
+        )
         self._last_target_seq += 1
 
     def _reset_motion_history(self) -> None:
-        self._prev_desired_joints = None
-        self._prev_desired_mono_s = None
-        self._filtered_vel = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        self._prev_target_unit_enu = None
+        self._prev_target_unit_sample_s = None
+        self._filtered_omega_enu = (0.0, 0.0, 0.0)
         self._active_slew_deadline_mono_s = None
         self._active_slew_target = None
+        self._slew_motion_ref_joints = None
+        self._slew_motion_ref_mono_s = None
+        self._last_track_cmd_mono_s = None
 
     def _issue_slew(
         self,
@@ -398,11 +443,79 @@ class PointingStateMachine:
         )
         self._active_slew_target = q_target
         self._active_slew_deadline_mono_s = now_mono_s + duration
+        self._slew_motion_ref_joints = q_current
+        self._slew_motion_ref_mono_s = now_mono_s
+        self._last_track_cmd_mono_s = None
         return TrajectoryCommand(
-            positions=q_target,
-            velocities=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            time_from_start_s=duration,
+            points=(
+                TrajectoryPoint(
+                    positions=q_target,
+                    velocities=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                    time_from_start_s=duration,
+                ),
+            )
         )
+
+    def _build_tracking_trajectory(
+        self,
+        v_unit_enu: tuple[float, float, float],
+        q_current: tuple[float, float, float, float, float, float],
+        now_mono_s: float,
+    ) -> TrajectoryCommand:
+        assert self._last_target_mono_s is not None
+        step_s = max(0.1, self.config.tracking_step_s)
+        horizon_s = max(step_s * 2.0, self.config.tracking_horizon_s)
+        n_steps = max(2, int(round(horizon_s / step_s)))
+        age_s = max(0.0, min(0.25, now_mono_s - self._last_target_mono_s))
+        max_speed_rad_s = math.radians(max(1.0, self.config.slew_max_joint_speed_deg_s))
+
+        knots: list[tuple[float, float, float, float, float, float]] = []
+        prev_pan = q_current[0]
+        for k in range(n_steps + 1):
+            t_k = k * step_s
+            v_pred = rodrigues_rotate(v_unit_enu, self._filtered_omega_enu, age_s + t_k)
+            sol_k = solve_turret_ik(
+                v_enu=v_pred,
+                base_yaw_offset_deg=self.config.base_yaw_offset_deg,
+                limits=self.config.limits,
+                current_pan_rad=prev_pan,
+            )
+            assert sol_k is not None
+            knots.append(sol_k.joint_positions)
+            prev_pan = sol_k.pan_rad
+
+        points: list[TrajectoryPoint] = []
+        for k in range(1, n_steps + 1):
+            if k < n_steps:
+                raw_vel = [
+                    (knots[k + 1][j] - knots[k - 1][j]) / (2.0 * step_s)
+                    for j in range(6)
+                ]
+            else:
+                raw_vel = [
+                    (knots[k][j] - knots[k - 1][j]) / step_s for j in range(6)
+                ]
+            clamped_vel = [
+                max(-max_speed_rad_s, min(max_speed_rad_s, raw_vel[j]))
+                if j in (0, 3)
+                else 0.0
+                for j in range(6)
+            ]
+            points.append(
+                TrajectoryPoint(
+                    positions=knots[k],
+                    velocities=(
+                        clamped_vel[0],
+                        clamped_vel[1],
+                        clamped_vel[2],
+                        clamped_vel[3],
+                        clamped_vel[4],
+                        clamped_vel[5],
+                    ),
+                    time_from_start_s=k * step_s,
+                )
+            )
+        return TrajectoryCommand(points=tuple(points))
 
     def step(self, now_mono_s: float) -> ControllerTickOutput:
         """Advance state machine by one control tick using monotonic time."""
@@ -475,39 +588,48 @@ class PointingStateMachine:
 
         q_desired = solution.joint_positions
         err_deg = max_joint_error_deg(q_current, q_desired)
+        v_unit_enu = enu_from_az_el(solution.enu_az_deg, solution.enu_el_deg)
 
-        # Estimate and EMA-smooth joint velocity only when a fresh target arrives
-        max_speed_rad_s = math.radians(max(1.0, self.config.slew_max_joint_speed_deg_s))
+        # Estimate and EMA-smooth 3D ENU angular velocity only when a fresh target arrives
+        max_ang_rad_s = math.radians(max(0.5, self.config.max_target_angular_speed_deg_s))
         if self._last_target_seq != self._last_processed_target_seq:
-            if (
-                self._prev_desired_joints is not None
-                and self._prev_desired_mono_s is not None
-            ):
-                dt = self._last_target_mono_s - self._prev_desired_mono_s
-                if max_joint_error_deg(self._prev_desired_joints, q_desired) > self.config.slew_switch_threshold_deg:
-                    self._filtered_vel = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-                elif dt > 1e-3:
-                    alpha = max(0.01, min(1.0, self.config.velocity_smoothing_alpha))
-                    new_vel = []
-                    for i in range(6):
-                        raw_v = (q_desired[i] - self._prev_desired_joints[i]) / dt
-                        raw_v = max(-max_speed_rad_s, min(max_speed_rad_s, raw_v))
-                        new_vel.append(
-                            alpha * raw_v + (1.0 - alpha) * self._filtered_vel[i]
-                        )
-                    self._filtered_vel = (
-                        new_vel[0],
-                        new_vel[1],
-                        new_vel[2],
-                        new_vel[3],
-                        new_vel[4],
-                        new_vel[5],
-                    )
-            self._prev_desired_joints = q_desired
-            self._prev_desired_mono_s = self._last_target_mono_s
+            sample_s = self._last_target_sample_s
             self._last_processed_target_seq = self._last_target_seq
+            if self._prev_target_unit_enu is None or self._prev_target_unit_sample_s is None:
+                self._prev_target_unit_enu = v_unit_enu
+                self._prev_target_unit_sample_s = sample_s
+            elif sample_s is not None:
+                dt = sample_s - self._prev_target_unit_sample_s
+                vp = self._prev_target_unit_enu
+                vc = v_unit_enu
+                dot = max(-1.0, min(1.0, vp[0] * vc[0] + vp[1] * vc[1] + vp[2] * vc[2]))
+                cx = vp[1] * vc[2] - vp[2] * vc[1]
+                cy = vp[2] * vc[0] - vp[0] * vc[2]
+                cz = vp[0] * vc[1] - vp[1] * vc[0]
+                sin_theta = math.sqrt(cx * cx + cy * cy + cz * cz)
+                theta = math.atan2(sin_theta, dot)
 
-        q_vel = self._filtered_vel
+                if math.degrees(theta) > self.config.slew_switch_threshold_deg:
+                    self._filtered_omega_enu = (0.0, 0.0, 0.0)
+                    self._prev_target_unit_enu = v_unit_enu
+                    self._prev_target_unit_sample_s = sample_s
+                elif dt >= 0.02:
+                    alpha = max(0.01, min(1.0, self.config.velocity_smoothing_alpha))
+                    if sin_theta > 1e-9:
+                        ang_speed = min(max_ang_rad_s, theta / dt)
+                        ox = (cx / sin_theta) * ang_speed
+                        oy = (cy / sin_theta) * ang_speed
+                        oz = (cz / sin_theta) * ang_speed
+                    else:
+                        ox, oy, oz = 0.0, 0.0, 0.0
+                    fx, fy, fz = self._filtered_omega_enu
+                    self._filtered_omega_enu = (
+                        alpha * ox + (1.0 - alpha) * fx,
+                        alpha * oy + (1.0 - alpha) * fy,
+                        alpha * oz + (1.0 - alpha) * fz,
+                    )
+                    self._prev_target_unit_enu = v_unit_enu
+                    self._prev_target_unit_sample_s = sample_s
 
         # 2. State transitions: SLEWING vs TRACKING
         if self.state in (ControllerState.IDLE, ControllerState.FAULT):
@@ -529,14 +651,32 @@ class PointingStateMachine:
                 self.state = ControllerState.TRACKING
                 self._active_slew_deadline_mono_s = None
                 self._active_slew_target = None
+                self._slew_motion_ref_joints = None
+                self._slew_motion_ref_mono_s = None
             else:
-                need_reissue = (
-                    self._active_slew_target is None
-                    or self._active_slew_deadline_mono_s is None
-                    or now_mono_s >= self._active_slew_deadline_mono_s
-                    or max_joint_error_deg(self._active_slew_target, q_desired)
-                    > self.config.slew_switch_threshold_deg
+                if (
+                    self._slew_motion_ref_joints is None
+                    or max_joint_error_deg(q_current, self._slew_motion_ref_joints)
+                    > 0.15
+                ):
+                    self._slew_motion_ref_joints = q_current
+                    self._slew_motion_ref_mono_s = now_mono_s
+
+                stalled_or_finished = (
+                    self._slew_motion_ref_mono_s is not None
+                    and (now_mono_s - self._slew_motion_ref_mono_s)
+                    >= self.config.slew_stall_timeout_s
+                    and (
+                        self._active_slew_deadline_mono_s is None
+                        or now_mono_s >= self._active_slew_deadline_mono_s
+                    )
                 )
+                target_switched = (
+                    self._active_slew_target is None
+                    or max_joint_error_deg(self._active_slew_target, q_desired)
+                    > self.config.slew_interrupt_threshold_deg
+                )
+                need_reissue = target_switched or stalled_or_finished
                 traj = (
                     self._issue_slew(q_current, q_desired, now_mono_s)
                     if need_reissue
@@ -563,26 +703,27 @@ class PointingStateMachine:
                     reason="target_jump_slew",
                 )
 
-        # 3. TRACKING: laser ON + lookahead trajectory setpoint
-        lookahead_s = max(
-            1.0 / max(1.0, self.config.control_rate_hz),
-            self.config.tracking_lookahead_s,
+        # 3. TRACKING: laser ON + continuous multi-point great-circle spline
+        replan_interval_s = max(0.25, self.config.tracking_replan_interval_s)
+        due_for_refresh = (
+            self._last_track_cmd_mono_s is None
+            or (now_mono_s - self._last_track_cmd_mono_s) >= (replan_interval_s - 1e-4)
+            or err_deg > self.config.tracking_replan_error_deg
         )
-        age_s = max(0.0, min(0.25, now_mono_s - self._last_target_mono_s))
-        pan_min_rad = math.radians(self.config.limits.pan_min_deg)
-        pan_max_rad = math.radians(self.config.limits.pan_max_deg)
-        tilt_min_rad = math.radians(self.config.limits.tilt_min_deg)
-        tilt_max_rad = math.radians(self.config.limits.tilt_max_deg)
+        if not due_for_refresh:
+            return ControllerTickOutput(
+                state=ControllerState.TRACKING,
+                laser_on=True,
+                trajectory=None,
+                solution=solution,
+                reason="tracking",
+            )
 
-        horizon_s = age_s + lookahead_s
-        q_cmd = [q_desired[i] + q_vel[i] * horizon_s for i in range(6)]
-        q_cmd[0] = max(pan_min_rad, min(pan_max_rad, q_cmd[0]))
-        q_cmd[3] = max(tilt_min_rad, min(tilt_max_rad, q_cmd[3]))
-
-        traj = TrajectoryCommand(
-            positions=(q_cmd[0], q_cmd[1], q_cmd[2], q_cmd[3], q_cmd[4], q_cmd[5]),
-            velocities=(q_vel[0], q_vel[1], q_vel[2], q_vel[3], q_vel[4], q_vel[5]),
-            time_from_start_s=lookahead_s,
+        self._last_track_cmd_mono_s = now_mono_s
+        traj = self._build_tracking_trajectory(
+            v_unit_enu=v_unit_enu,
+            q_current=q_current,
+            now_mono_s=now_mono_s,
         )
         return ControllerTickOutput(
             state=ControllerState.TRACKING,

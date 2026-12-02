@@ -64,13 +64,19 @@ pointing_controller_node:
     tilt_max_deg: 5.0
 
     # Watchdog & motion
-    watchdog_timeout_s: 0.5
+    watchdog_timeout_s: 1.5
     control_rate_hz: 20.0
-    slew_max_joint_speed_deg_s: 45.0
+    slew_max_joint_speed_deg_s: 25.0
+    max_target_angular_speed_deg_s: 15.0
     slew_settle_tolerance_deg: 1.0
     slew_switch_threshold_deg: 5.0
+    slew_interrupt_threshold_deg: 15.0
+    slew_stall_timeout_s: 0.5
     min_slew_duration_s: 0.25
-    tracking_lookahead_s: 0.40
+    tracking_replan_interval_s: 2.0
+    tracking_horizon_s: 3.0
+    tracking_step_s: 0.5
+    tracking_replan_error_deg: 1.5
     velocity_smoothing_alpha: 0.25
 
     # Laser I/O (ur_msgs/srv/SetIO)

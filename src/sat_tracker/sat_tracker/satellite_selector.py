@@ -458,6 +458,10 @@ def select_best_candidate(
     for norad_id, sat in shortlist.items():
         if norad_id in excluded:
             continue
+        # Fast single-instant check before evaluating the multi-minute arc grid
+        obs_now = observe_satellite(sat, norad_id, observer, t_now)
+        if not bounds.contains(obs_now.az_deg, obs_now.el_deg):
+            continue
         est = estimate_remaining_arc(
             sat=sat,
             norad_id=norad_id,

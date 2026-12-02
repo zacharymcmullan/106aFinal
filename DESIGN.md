@@ -1,151 +1,142 @@
 # `sat_tracker` Design Document
 
-## 1. Project Goal
-`sat_tracker` is a ROS 2 Python (`rclpy`) system for an indoor, fixed Universal Robots **UR7e** arm (`ur_robot_driver`, `ur_type:=ur7e`) equipped with a flange-mounted laser pointer. The arm points the laser onto a ceiling/wall angular workspace to continuously track live Starlink satellites for a 10-minute demo, with on-demand failover to a spatially separated backup satellite when a target is obstructed.
+## 1. What This Project Does
+`sat_tracker` turns a Universal Robots **UR7e** arm with a laser pointer on its wrist into an automated **satellite-tracking turret**. For a 10-minute indoor demo, it aims the laser onto a safe half-circle on the ceiling to follow real Starlink satellites overhead. If someone blocks the beam (an obstruction), a single service call switches to a different satellite at least `25°` away.
 
-**Core priorities:**
-- **Zero demo-day Wi-Fi dependence:** Offline-first CelesTrak OMM CSV caching and local `skyfield` propagation.
-- **Smooth, safe motion:** Workspace angular clamping, zenith avoidance, conservative joint limits, and smooth trajectory slews rather than arc-second precision.
-- **Clean decoupling:** Pure-Python orbital/kinematics modules verified with `pytest`, wrapped by two independent ROS 2 nodes (`ephemeris_manager_node` and `pointing_controller_node`).
+**Core design goals:**
+- **Works with zero Wi-Fi on demo day:** Downloads Starlink orbital data once to a local file (`starlink.csv`) and computes satellite positions locally on the computer.
+- **Smooth, safe robot motion:** Keeps the robot inside a calibrated ceiling half-circle (`pan: 0° -> 180°`, `el: 50° -> 82°`), uses smooth trajectory splines instead of jerky step commands, and disables the laser whenever the robot is idle, slewing, or faulted.
+- **Modular ROS 2 architecture:** Separates "which satellite to point at" from "how the robot moves" so each part can be tested independently.
 
 ---
 
-## 2. System Architecture
+## 2. How the System Fits Together
 
-The system splits **target selection** (Step 1) from **robot pointing & laser control** (Step 2) across clean ROS 2 topics and services:
+Think of the system as two ROS 2 nodes talking over one topic:
 
 ```text
-  CelesTrak OMM CSV
+  Cached Starlink File
   (~/.cache/sat_tracker/starlink.csv)
           │
           ▼
 ┌──────────────────────────────┐        /sat_tracker/obstruct_target (Trigger)
-│   ephemeris_manager_node     │◄─────── (manual call now; camera node later)
-│  (wraps satellite_selector)  │
+│   1. ephemeris_manager_node  │◄─────── (manual call now; camera node later)
+│   "Where is the satellite?"  │
 └──────┬───────────────┬───────┘
        │               │
-       │ 20 Hz         │ 2 Hz (+ on switch/obstruct)
-       │ Vector3Stamped│ String (JSON)
+       │ 20 Hz         │ 2 Hz (+ on switches)
+       │ Target vector │ JSON status
        ▼               ▼
 /sat_tracker/       /sat_tracker/
 target_vector          status
        │
-       │  + /joint_states (JointState)
+       │  + /joint_states (from UR7e driver)
        ▼
 ┌──────────────────────────────┐       /pointing_controller/state
-│  pointing_controller_node    │──────► (IDLE | SLEWING | TRACKING | FAULT)
-│  (wraps kinematics_utils)    │
+│  2. pointing_controller_node │──────► (IDLE | SLEWING | TRACKING | FAULT)
+│   "How should the UR7e move?"│
 └──────┬───────────────┬───────┘
        │               │
        ▼               ▼
 /scaled_joint_     /io_and_status_controller/set_io
-trajectory_        (ur_msgs/SetIO: Laser ON only in TRACKING)
+trajectory_        (Laser ON only while TRACKING)
 controller/
 joint_trajectory
 ```
 
-### Package Layout
+### Files in the Package
 ```text
 106aFinal/
-├── DESIGN.md
-├── README.md
-├── pytest.ini
-├── requirements.txt
+├── DESIGN.md                         # This overview
+├── README.md                         # Quick-start & testing commands
+├── pytest.ini                        # Unit test configuration
+├── requirements.txt                  # Python libraries (skyfield, numpy, pytest)
 └── src/sat_tracker/
-    ├── package.xml
-    ├── setup.py / setup.cfg
+    ├── package.xml / setup.py        # ROS 2 package definition
     ├── config/
-    │   └── tracker_params.yaml         # Parameters for Step 1 & Step 2
+    │   └── tracker_params.yaml       # Lab coordinates, ceiling bounds, & motion tuning
     ├── launch/
-    │   └── sat_tracker.launch.py       # Brings up ur_robot_driver + both nodes
+    │   └── sat_tracker.launch.py     # Starts UR7e driver (optional) + both nodes
     ├── sat_tracker/
-    │   ├── satellite_selector.py       # Pure-Python orbital & failover logic
-    │   ├── ephemeris_manager_node.py   # ROS 2 Step 1 node
-    │   ├── kinematics_utils.py         # Pure-Python UR7e turret IK & state machine
-    │   └── pointing_controller_node.py # ROS 2 Step 2 node
+    │   ├── satellite_selector.py     # Orbital math, caching, & backup selection
+    │   ├── ephemeris_manager_node.py # ROS 2 node publishing satellite direction
+    │   ├── kinematics_utils.py       # 2-DOF turret math, safety limits, & state machine
+    │   └── pointing_controller_node.py # ROS 2 node commanding UR7e & laser I/O
     └── test/
-        ├── test_satellite_selector.py  # Pure-Python Step 1 unit tests
-        └── test_kinematics_utils.py    # Pure-Python Step 2 unit tests
+        ├── test_satellite_selector.py # Tests for orbital math & failover
+        └── test_kinematics_utils.py   # Tests for kinematics, limits, & smooth motion
 ```
 
 ---
 
-## 3. What Has Been Accomplished (Step 1: Ephemeris & Target Selection)
+## 3. Part 1: Satellite Selection (`ephemeris_manager_node`)
 
-### 3.1 Offline-First Ephemeris Caching & Propagation
-Implemented in [satellite_selector.py](src/sat_tracker/sat_tracker/satellite_selector.py):
-- **CSV cache management (`ensure_omm_csv`):** Downloads CelesTrak Starlink OMM CSV data (`celestrak_url`) to `~/.cache/sat_tracker/starlink.csv` only if missing or older than `cache_ttl_hours` (default `12.0` h).
-- **Atomic writes & validation (`_validate_omm_csv_bytes`):** Verifies `NORAD_CAT_ID` and `MEAN_MOTION` headers and at least one data row before atomically replacing the cache via a `.tmp` file.
-- **Offline resilience:** Supports `offline_only:=true` (`offline_cache`) and automatically falls back to an existing stale cache (`stale_cache_fallback`) if CelesTrak is unreachable.
-- **Zero-network propagation (`create_offline_timescale`, `load_omm_catalog`):** Uses `load.timescale(builtin=True)` and `EarthSatellite.from_omm(ts, row)` via `csv.DictReader`—no legacy 2-line TLEs or live position APIs.
-
-### 3.2 Workspace Bounds with North Wraparound
-`WorkspaceBounds` models the fixed ceiling/wall pointing region in local **ENU** (East-North-Up) azimuth and elevation:
-- Default bounds: `el=[20.0°, 82.0°]`, `az=[310.0°, 50.0°]`.
-- Handles azimuth intervals that wrap across `360° / 0°` North as well as standard `[az_min, az_max]` and full `360°` intervals.
-- Provides both scalar (`contains`) and vectorized NumPy (`contains_array`) checks.
-
-### 3.3 Two-Stage Filtering Funnel (Fast 20 Hz Loop)
-To avoid propagating thousands of satellites on every 20 Hz tick, `TargetManager` separates slow catalog scanning from fast active tracking:
-1. **Stage 1 — Lookahead Shortlist (`build_shortlist`):**
-   - Runs at startup and refreshes asynchronously in a background daemon thread every `shortlist_refresh_interval_s` (`120.0` s) or half a lookahead window in sim time.
-   - Samples the full catalog across `lookahead_window_s` (`1200.0` s / 20 min) at `lookahead_samples` (`61`, ~20 s resolution) and retains only satellites that enter `WorkspaceBounds`.
-2. **Stage 2 — 20 Hz Active Tracking (`TargetManager.step`):**
-   - During normal tracking, propagates **only the single active satellite** (`observe_satellite`), keeping CPU overhead minimal.
-   - Only scans and ranks the shortlist (`select_best_candidate`) on startup, when the active target leaves bounds, if it is invalidated, or on obstruction failover. Empty scans are rate-limited (`empty_rescan_interval_s: 1.0` s).
-
-### 3.4 Target Ranking & Obstruction Failover
-When selecting or switching targets (`estimate_remaining_arc`, `score_candidate`, `TargetManager.handle_obstruct`):
-- **Eligibility filter:** Candidates must currently be inside bounds and have at least `min_remaining_arc_s` (`30.0` s) remaining before exiting (sampled every `5.0` s up to `600.0` s).
-- **Normal scoring:** Balances longer remaining pass duration (`+1.0`), shorter angular slew from current pointing (`-0.5`), and a zenith penalty above `zenith_avoidance_deg` (`75.0°`, `-0.5`) to avoid high-rate turret singularities near `90°`.
-- **Obstruction failover (`/sat_tracker/obstruct_target`):**
-  - Enforces a real-time monotonic cooldown (`obstruct_cooldown_s: 2.5` s) to prevent cascading switches from repeated triggers.
-  - Blacklists the obstructed NORAD ID for `blacklist_ttl_s` (`120.0` s in sim time).
-  - Applies a `+10.0` tier bonus plus weighted angular separation (`weight_failover_separation: 2.0`) so backups at least `failover_min_separation_deg` (`25.0°`) away from the obstructed ENU vector strongly outrank nearby satellites.
-
-### 3.5 Ephemeris ROS 2 Node & Rehearsal Time-Warp
-Implemented in [ephemeris_manager_node.py](src/sat_tracker/sat_tracker/ephemeris_manager_node.py) and configured in [tracker_params.yaml](src/sat_tracker/config/tracker_params.yaml):
-- **Thread safety:** A `threading.Lock` guards `TargetManager` across the 20 Hz timer, `/sat_tracker/obstruct_target` service callback, and background shortlist refresh thread.
-- **Topics & Service:**
-  - `/sat_tracker/target_vector` (`geometry_msgs/msg/Vector3Stamped`, `frame_id: "enu"`, 20 Hz; publishes `(0, 0, 0)` if no valid target is in bounds).
-  - `/sat_tracker/status` (`std_msgs/msg/String`, JSON telemetry at 2 Hz plus immediate publish on target switches and obstructions).
-  - `/sat_tracker/obstruct_target` (`std_srvs/srv/Trigger`).
-- **Rehearsal time-warp:** `use_sim_time_offset`, `sim_time_offset_s`, and `time_scale` let tests jump ahead and fast-forward satellite passes while keeping `obstruct_cooldown_s` on real wall-clock monotonic time.
+1. **Offline-first satellite data:**
+   - Downloads CelesTrak Starlink orbital data (OMM CSV format) to `~/.cache/sat_tracker/starlink.csv` and only refreshes it every `12` hours.
+   - If offline, it falls back to the saved file (`offline_only:=true` skips network checks completely).
+   - Propagates orbits locally using the `skyfield` library—no live web APIs needed.
+2. **Fast two-stage filtering:**
+   - *Slow scan (background):* Checks all ~11,000 Starlink satellites over the next 20 minutes and keeps a small shortlist of satellites that pass through the room's ceiling window.
+   - *Fast loop (20 Hz):* Tracks only the single active satellite to keep CPU load tiny, publishing its 3D ENU (East-North-Up) direction vector on `/sat_tracker/target_vector`.
+3. **Smart target ranking & obstruction failover:**
+   - Picks satellites inside the ceiling bounds with at least `30 s` remaining, preferring longer passes and avoiding straight-up (`> 75°`) overhead passes where the base joint has to spin quickly.
+   - Calling `/sat_tracker/obstruct_target` blacklists the current satellite for `120 s`, enforces a `2.5 s` cooldown to ignore double-triggers, and prefers a backup at least `25°` away.
+4. **Rehearsal time-warp:**
+   - `use_sim_time_offset`, `sim_time_offset_s`, and `time_scale` let you fast-forward satellite passes during testing without waiting in real time.
 
 ---
 
-## 4. What Has Been Accomplished (Step 2: Pointing Controller & Launch)
+## 4. Part 2: Robot Control & Motion Smoothing (`pointing_controller_node`)
 
-### 4.1 2-DOF Alt-Az Turret Kinematics & Safety Clamping
-Implemented in [kinematics_utils.py](src/sat_tracker/sat_tracker/kinematics_utils.py):
-- **ENU-to-`base_link` transform (`enu_to_base_link`):** Rotates incoming ENU unit vectors by `-base_yaw_offset_deg` around `+Z`, where `base_yaw_offset_deg` is the CCW yaw angle of UR7e `base_link +X` measured from ENU East.
-- **Independent Az/El workspace clamping (`clamp_az_el`):** Enforces `az_min/max_deg` (with 360°/0° North wraparound) and `el_min/max_deg` independently of `ephemeris_manager_node`, snapping out-of-bounds angles to the nearest boundary.
-- **Singularity-free 2-DOF turret posture (`solve_turret_ik`):**
-  - Holds unused joints in a safe elevated turret posture (`shoulder_lift_joint = -90°`, `elbow_joint = +90°`, `wrist_2_joint = +90°`, `wrist_3_joint = 0°`), keeping the upper arm vertical and forearm elevated.
-  - Drives `shoulder_pan_joint = atan2(y_base, x_base)` and `wrist_1_joint = -elevation_rad`.
-  - Verified against exact UR5e/UR7e DH forward kinematics (`ur7e_tool0_z_in_base`) to `< 1e-6°` pointing error across the workspace.
-- **Smooth pan wraparound & conservative joint limits (`select_nearest_pan_rad`):** Evaluates `±2π` equivalents inside `[pan_min_deg, pan_max_deg]` (`[-160°, 160°]`) to pick the shortest move from `current_pan_rad`, and clamps `tilt` to `[tilt_min_deg, tilt_max_deg]` (`[-85°, 5°]`) to protect external wiring.
+### 4.1 2-DOF Ceiling Turret Mode
+Instead of solving full 6-DOF inverse kinematics (which can hit singularities or twist cables), the UR7e operates like a pan-tilt camera mount:
+- **4 joints stay fixed in a safe elevated posture:** `shoulder_lift = -90°` (upper arm straight up), `elbow = +90°` (forearm horizontal), `wrist_2 = +90°`, `wrist_3 = 0°`.
+- **2 joints aim the laser:** `shoulder_pan_joint` rotates left/right (`az`) and `wrist_1_joint` tilts up/down (`el = -wrist_1`).
+- **Room alignment (`base_yaw_offset_deg`):** Converts sky compass directions (North/East/Up) into the robot base's local coordinate frame.
 
-### 4.2 State Machine, Watchdog & Laser Gating
-Implemented in `PointingStateMachine` ([kinematics_utils.py](src/sat_tracker/sat_tracker/kinematics_utils.py)) and wrapped by [pointing_controller_node.py](src/sat_tracker/sat_tracker/pointing_controller_node.py):
-- **States published on `/pointing_controller/state` (`std_msgs/msg/String`):**
-  - `IDLE`: Waiting for initial `/joint_states` or `/sat_tracker/target_vector`, or receiving zero target vector `(0, 0, 0)`. Laser **OFF**.
-  - `SLEWING`: Moves smoothly to the target at `<= slew_max_joint_speed_deg_s` (`45.0 deg/s`) via timed `JointTrajectory` messages until all 6 joints settle within `slew_settle_tolerance_deg` (`1.0°`). Laser **OFF**.
-  - `TRACKING`: Streams 20 Hz velocity-populated lookahead `JointTrajectory` setpoints (`tracking_lookahead_s: 0.10 s`) to `/scaled_joint_trajectory_controller/joint_trajectory`. Laser **ON**. If an obstruction failover jumps the desired target by `> slew_switch_threshold_deg` (`5.0°`), immediately drops to `SLEWING` with laser **OFF**.
-  - `FAULT`: Triggered if `/joint_states` or `/sat_tracker/target_vector` goes stale beyond `watchdog_timeout_s` (`0.5 s`). Immediately turns laser **OFF** and halts trajectory publishing; automatically recovers via `IDLE`/`SLEWING` when fresh streams resume.
-- **Joint ordering & laser I/O:** Reorders incoming `/joint_states` dynamically into `UR_JOINT_NAMES` order (`extract_ordered_joints`). Controls laser power via `/io_and_status_controller/set_io` (`ur_msgs/srv/SetIO`), with `dry_run_io: true` logging mode for mock-hardware testing and best-effort shutoff on node shutdown.
+### 4.2 Calibrated Ceiling Half-Circle ([tracker_params.yaml](src/sat_tracker/config/tracker_params.yaml))
+Calibrated for the **UC Berkeley EECS 106A lab** (`37.87493° N, 122.25783° W, 102.7 m`, `base_yaw_offset_deg: 59.0`):
+- **Ceiling half-circle:** Elevation `50° -> 82°` (keeps the beam on the ceiling, clear of walls and straight-up zenith) and Azimuth `211° -> 31°` (sweeping through North).
+- **Double safety enforcement:** Both `ephemeris_manager_node` and `pointing_controller_node` enforce these Az/El limits independently, and `pointing_controller_node` clamps `shoulder_pan_joint` to `[0°, 180°]` and `wrist_1_joint` to `[-85°, 5°]`.
 
-### 4.3 Full-Stack Launch & Verification
-- **Launch file ([sat_tracker.launch.py](src/sat_tracker/launch/sat_tracker.launch.py)):** Starts `ur_robot_driver/launch/ur_control.launch.py` (`ur_type:=ur7e`, `initial_joint_controller:=scaled_joint_trajectory_controller`, forwarding both `use_fake_hardware`/`fake_sensor_commands` for ROS 2 Humble and `use_mock_hardware` for newer distros), `ephemeris_manager_node`, and `pointing_controller_node`.
-- **Unit tests:** **11/11** `pytest` tests passing across [test_satellite_selector.py](src/sat_tracker/test/test_satellite_selector.py) (5 tests) and [test_kinematics_utils.py](src/sat_tracker/test/test_kinematics_utils.py) (6 tests, including FK/IK consistency, clamping, pan wraparound, and `PointingStateMachine` transitions).
-- **ROS 2 mock-hardware verification:** Verified `ephemeris_manager_node` + `pointing_controller_node` + `ur_robot_driver` (`ur7e`, fake hardware + RViz) on ROS 2 Humble.
+### 4.3 Four-State Safety Machine (`/pointing_controller/state`)
+- **`IDLE`**: Waiting for robot joint feedback / satellite target, or no satellite in bounds. Laser **OFF**.
+- **`SLEWING`**: Moving smoothly to a newly acquired satellite at up to `45 deg/s` until all joints settle within `1.0°`. Laser **OFF**.
+- **`TRACKING`**: Following the satellite across the ceiling. Laser **ON** (or logged via `dry_run_io:=true`). If a new satellite is picked > `5°` away, immediately drops back to `SLEWING` (laser **OFF**).
+- **`FAULT`**: Triggered if `/joint_states` or `/sat_tracker/target_vector` stops updating for more than `0.5 s`. Immediately shuts the laser **OFF** and stops commanding motion until data resumes.
+
+### 4.4 How Motion Was Smoothed (Eliminating Jerkiness)
+Early testing showed micro-stuttering during both `TRACKING` and `SLEWING`. Three fixes resolved this:
+1. **Single-shot `SLEWING`:** Instead of re-sending trajectories on an internal timer (which interrupted the robot whenever the teach pendant speed slider was below 100%), `SLEWING` sends **one** trajectory and lets `scaled_joint_trajectory_controller` finish smoothly. It only re-issues if the target jumps by `> 15°` (e.g., obstruction switch) or the arm stalls for `0.5 s`.
+2. **Smooth 3D angular-velocity estimation:** When a fresh `/sat_tracker/target_vector` arrives, the controller estimates the satellite's 3D angular velocity in ENU space and smooths it with a low-pass filter (`velocity_smoothing_alpha: 0.25`), preventing `0` / `2x` velocity spikes.
+3. **Continuous multi-point `TRACKING` splines:** Safety and watchdog checks run at `20 Hz`, while `TRACKING` predicts the satellite's curved path over the next `3.0 s` (`6` waypoints spaced `0.5 s` apart via Rodrigues' great-circle rotation) and sends **one continuous multi-point spline** every `2.0 s` (`tracking_replan_interval_s: 2.0`), or earlier only if error exceeds `1.5°`. That avoids interrupting `scaled_joint_trajectory_controller` at 2–20 Hz. *(Tip: keep the teach-pendant speed slider at `100%` during `1x` tracking so `scaled_joint_trajectory_controller` matches true satellite speed without falling behind; software limits already cap slew speed.)*
 
 ---
 
-## 5. Future Work (Out of Scope Now) & Pre-Hardware Checklist
-- **Future camera integration:** Add an arm-mounted camera node to detect physical beam obstructions and call `/sat_tracker/obstruct_target` (relies on existing `2.5 s` trigger cooldown, `>= 25°` failover separation, conservative pan limits, and `/pointing_controller/state`).
-- **Before running on physical UR7e (`use_mock_hardware:=false`):**
-  1. Calibrate `observer_lat_deg`, `observer_lon_deg`, `observer_elevation_m`, and `base_yaw_offset_deg` in [tracker_params.yaml](src/sat_tracker/config/tracker_params.yaml).
-  2. Confirm `az_min/max_deg`, `el_min/max_deg`, `pan_min/max_deg`, and `tilt_min/max_deg` against physical room/cable clearances.
-  3. Refresh `~/.cache/sat_tracker/starlink.csv` with internet once, then run with `offline_only:=true`.
-  4. Test with `dry_run_io:=true` and low pendant speed slider before enabling `dry_run_io:=false`.
+## 5. Key Commands to Run
+
+```bash
+# 1. Run pure-Python unit tests (13/13 tests)
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -v
+
+# 2. Build & source after any config or code edit
+colcon build --packages-select sat_tracker
+source install/setup.bash
+
+# 3. Offline simulation in RViz2 (10x fast-forward, no real robot)
+ros2 launch sat_tracker sat_tracker.launch.py \
+  ur_type:=ur7e use_mock_hardware:=true launch_rviz:=true \
+  dry_run_io:=true offline_only:=true \
+  use_sim_time_offset:=true sim_time_offset_s:=600.0 time_scale:=10.0
+
+# 4. Live run on the physical UR7e (after `ur7e_utils enable comms`)
+ros2 launch sat_tracker sat_tracker.launch.py \
+  start_ur_driver:=false dry_run_io:=true offline_only:=true
+
+# 5. Monitor state, status, & trigger obstruction failover (separate terminal)
+ros2 topic echo /pointing_controller/state
+ros2 topic echo /sat_tracker/status --full-length
+ros2 service call /sat_tracker/obstruct_target std_srvs/srv/Trigger {}
+```
+
+*(Future work: mount a camera on the arm to call `/sat_tracker/obstruct_target` automatically when the beam is blocked, and switch `dry_run_io:=false` once the physical laser relay is wired.)*

@@ -150,7 +150,6 @@ def test_state_machine_slew_track_failover_and_watchdog() -> None:
         slew_settle_tolerance_deg=1.0,
         slew_switch_threshold_deg=5.0,
         min_slew_duration_s=0.25,
-        tracking_lookahead_s=0.10,
     )
     sm = PointingStateMachine(cfg)
 
@@ -170,7 +169,8 @@ def test_state_machine_slew_track_failover_and_watchdog() -> None:
     assert out1.state == ControllerState.SLEWING
     assert out1.laser_on is False
     assert out1.trajectory is not None
-    assert out1.trajectory.time_from_start_s >= 1.5  # >=90 deg move at 45 deg/s
+    assert len(out1.trajectory.points) == 1
+    assert out1.trajectory.points[0].time_from_start_s >= 1.5  # >=90 deg move at 45 deg/s
 
     # Simulate robot reaching target within settle tolerance -> TRACKING, laser ON
     lift, elbow, w2, w3 = DEFAULT_ELEVATED_POSTURE_RAD
@@ -182,6 +182,7 @@ def test_state_machine_slew_track_failover_and_watchdog() -> None:
     assert out2.state == ControllerState.TRACKING
     assert out2.laser_on is True
     assert out2.trajectory is not None
+    assert len(out2.trajectory.points) == 6
 
     # Obstruction failover jump (~35 deg away) -> immediately SLEWING with laser OFF
     v_target2 = enu_from_az_el(40.0, 45.0)
@@ -220,13 +221,15 @@ def test_tracking_velocity_smoothing_avoids_zero_spikes() -> None:
             pan_max_deg=180.0,
         ),
         control_rate_hz=20.0,
-        tracking_lookahead_s=0.40,
+        tracking_replan_interval_s=0.25,
+        tracking_horizon_s=3.0,
+        tracking_step_s=0.5,
         velocity_smoothing_alpha=0.25,
     )
     sm = PointingStateMachine(cfg)
     lift, elbow, w2, w3 = DEFAULT_ELEVATED_POSTURE_RAD
 
-    # Move smoothly from az=10 deg to az=0 deg at ~1 deg/tick (20 deg/s)
+    # Move smoothly from az=10 deg to az=0 deg at 10 deg/s
     t = 1.0
     for step_idx in range(6):
         az = 10.0 - step_idx * 0.5
@@ -238,12 +241,118 @@ def test_tracking_velocity_smoothing_avoids_zero_spikes() -> None:
         t += 0.05
 
     assert out.state == ControllerState.TRACKING
-    pan_vel_before = out.trajectory.velocities[0]
+    assert len(out.trajectory.points) == 6
+    # Great-circle spline advances pan smoothly across all 6 waypoints
+    pans = [pt.positions[0] for pt in out.trajectory.points]
+    assert all(pans[i + 1] > pans[i] for i in range(len(pans) - 1))
+    pan_vel_before = out.trajectory.points[0].velocities[0]
     assert pan_vel_before > 0.05
 
-    # Control tick runs BEFORE next target_vector arrives: velocity must NOT drop to 0!
-    sm.update_joint_states(q_cur, now_mono_s=t)
-    out_stale = sm.step(now_mono_s=t)
+    # Control tick runs +0.25s later BEFORE next target_vector arrives: velocity must NOT drop to 0!
+    sm.update_joint_states(q_cur, now_mono_s=t + 0.21)
+    out_stale = sm.step(now_mono_s=t + 0.21)
     assert out_stale.state == ControllerState.TRACKING
-    assert math.isclose(out_stale.trajectory.velocities[0], pan_vel_before, rel_tol=1e-9)
-    assert out_stale.trajectory.positions[0] > out.trajectory.positions[0]
+    assert out_stale.trajectory.points[0].velocities[0] > 0.05
+    assert out_stale.trajectory.points[0].positions[0] > out.trajectory.points[0].positions[0]
+
+
+def test_slew_single_shot_and_tracking_replan_interval() -> None:
+    cfg = PointingConfig(
+        base_yaw_offset_deg=59.0,
+        limits=PointingLimits(
+            az_min_deg=211.0,
+            az_max_deg=31.0,
+            el_min_deg=50.0,
+            el_max_deg=82.0,
+            pan_min_deg=0.0,
+            pan_max_deg=180.0,
+        ),
+        control_rate_hz=20.0,
+        slew_max_joint_speed_deg_s=45.0,
+        slew_stall_timeout_s=0.5,
+        tracking_replan_interval_s=2.0,
+        tracking_horizon_s=3.0,
+        tracking_step_s=0.5,
+        tracking_replan_error_deg=1.5,
+    )
+    sm = PointingStateMachine(cfg)
+    lift, elbow, w2, w3 = DEFAULT_ELEVATED_POSTURE_RAD
+    v_target = enu_from_az_el(0.0, 60.0)  # pan = 31 deg
+
+    # Start at pan = 121 deg (90 deg away -> ~2s nominal duration)
+    sm.update_joint_states((math.radians(121.0), lift, elbow, math.radians(-60.0), w2, w3), 1.0)
+    sm.update_target_vector(v_target, 1.0)
+    out_start = sm.step(1.0)
+    assert out_start.state == ControllerState.SLEWING
+    assert out_start.trajectory is not None
+
+    # Simulate slow pendant speed slider: arm is still moving past the 2s mark -> must NOT re-issue!
+    for i in range(1, 35):
+        t = 1.0 + i * 0.1
+        pan_now = 121.0 - i * 2.0  # 20 deg/s (< 45 deg/s)
+        sm.update_joint_states((math.radians(pan_now), lift, elbow, math.radians(-60.0), w2, w3), t)
+        sm.update_target_vector(v_target, t)
+        out_mid = sm.step(t)
+        assert out_mid.state == ControllerState.SLEWING
+        assert out_mid.trajectory is None
+
+    # Once settled -> TRACKING, emits 3.0s multi-point spline (6 points)
+    sm.update_joint_states((math.radians(31.0), lift, elbow, math.radians(-60.0), w2, w3), 5.0)
+    sm.update_target_vector(v_target, 5.0)
+    out_t0 = sm.step(5.0)
+    assert out_t0.state == ControllerState.TRACKING
+    assert out_t0.trajectory is not None
+    assert len(out_t0.trajectory.points) == 6
+    assert out_t0.trajectory.points[-1].time_from_start_s == pytest.approx(3.0)
+
+    # Next 1.5s stays TRACKING with laser ON and sends ZERO interrupting trajectories
+    for dt in (0.1, 0.5, 1.0, 1.5):
+        sm.update_joint_states((math.radians(31.0), lift, elbow, math.radians(-60.0), w2, w3), 5.0 + dt)
+        sm.update_target_vector(v_target, 5.0 + dt)
+        out_wait = sm.step(5.0 + dt)
+        assert out_wait.state == ControllerState.TRACKING
+        assert out_wait.laser_on is True
+        assert out_wait.trajectory is None
+
+    # At +2.0s -> seamlessly issues next 3.0s spline
+    sm.update_joint_states((math.radians(31.0), lift, elbow, math.radians(-60.0), w2, w3), 7.0)
+    sm.update_target_vector(v_target, 7.0)
+    out_t2 = sm.step(7.0)
+    assert out_t2.state == ControllerState.TRACKING
+    assert out_t2.trajectory is not None
+
+
+def test_queued_target_burst_does_not_spike_angular_velocity() -> None:
+    cfg = PointingConfig(
+        base_yaw_offset_deg=59.0,
+        limits=PointingLimits(
+            az_min_deg=211.0,
+            az_max_deg=31.0,
+            el_min_deg=50.0,
+            el_max_deg=82.0,
+            pan_min_deg=0.0,
+            pan_max_deg=180.0,
+        ),
+        max_target_angular_speed_deg_s=15.0,
+        tracking_replan_interval_s=0.25,
+    )
+    sm = PointingStateMachine(cfg)
+    lift, elbow, w2, w3 = DEFAULT_ELEVATED_POSTURE_RAD
+    q_cur = (math.radians(31.0), lift, elbow, math.radians(-60.0), w2, w3)
+
+    sm.update_joint_states(q_cur, 1.0)
+    sm.update_target_vector(enu_from_az_el(0.0, 60.0), now_mono_s=1.0, msg_stamp_s=100.00)
+    sm.step(1.0)
+
+    # Burst callback arrives 1 ms later in wall time, with real stamp only 1 ms apart too
+    sm.update_joint_states(q_cur, 1.001)
+    sm.update_target_vector(enu_from_az_el(0.5, 60.0), now_mono_s=1.001, msg_stamp_s=100.001)
+    sm.step(1.002)
+    assert sm._filtered_omega_enu == (0.0, 0.0, 0.0)
+
+    # Next replan tick (+0.26s) still has zero velocity (no burst spike)
+    sm.update_joint_states(q_cur, 1.26)
+    out = sm.step(1.26)
+    assert out.state == ControllerState.TRACKING
+    assert out.trajectory is not None
+    assert abs(out.trajectory.points[0].velocities[0]) < 1e-6

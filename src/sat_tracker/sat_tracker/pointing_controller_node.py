@@ -54,13 +54,19 @@ class PointingControllerNode(Node):
         self.declare_parameter("tilt_min_deg", -85.0)
         self.declare_parameter("tilt_max_deg", 5.0)
 
-        self.declare_parameter("watchdog_timeout_s", 0.5)
+        self.declare_parameter("watchdog_timeout_s", 1.5)
         self.declare_parameter("control_rate_hz", 20.0)
         self.declare_parameter("slew_max_joint_speed_deg_s", 45.0)
+        self.declare_parameter("max_target_angular_speed_deg_s", 15.0)
         self.declare_parameter("slew_settle_tolerance_deg", 1.0)
         self.declare_parameter("slew_switch_threshold_deg", 5.0)
+        self.declare_parameter("slew_interrupt_threshold_deg", 15.0)
+        self.declare_parameter("slew_stall_timeout_s", 0.5)
         self.declare_parameter("min_slew_duration_s", 0.25)
-        self.declare_parameter("tracking_lookahead_s", 0.40)
+        self.declare_parameter("tracking_replan_interval_s", 2.0)
+        self.declare_parameter("tracking_horizon_s", 3.0)
+        self.declare_parameter("tracking_step_s", 0.5)
+        self.declare_parameter("tracking_replan_error_deg", 1.5)
         self.declare_parameter("velocity_smoothing_alpha", 0.25)
 
         self.declare_parameter("dry_run_io", True)
@@ -98,17 +104,35 @@ class PointingControllerNode(Node):
             slew_max_joint_speed_deg_s=float(
                 self.get_parameter("slew_max_joint_speed_deg_s").value
             ),
+            max_target_angular_speed_deg_s=float(
+                self.get_parameter("max_target_angular_speed_deg_s").value
+            ),
             slew_settle_tolerance_deg=float(
                 self.get_parameter("slew_settle_tolerance_deg").value
             ),
             slew_switch_threshold_deg=float(
                 self.get_parameter("slew_switch_threshold_deg").value
             ),
+            slew_interrupt_threshold_deg=float(
+                self.get_parameter("slew_interrupt_threshold_deg").value
+            ),
+            slew_stall_timeout_s=float(
+                self.get_parameter("slew_stall_timeout_s").value
+            ),
             min_slew_duration_s=float(
                 self.get_parameter("min_slew_duration_s").value
             ),
-            tracking_lookahead_s=float(
-                self.get_parameter("tracking_lookahead_s").value
+            tracking_replan_interval_s=float(
+                self.get_parameter("tracking_replan_interval_s").value
+            ),
+            tracking_horizon_s=float(
+                self.get_parameter("tracking_horizon_s").value
+            ),
+            tracking_step_s=float(
+                self.get_parameter("tracking_step_s").value
+            ),
+            tracking_replan_error_deg=float(
+                self.get_parameter("tracking_replan_error_deg").value
             ),
             velocity_smoothing_alpha=float(
                 self.get_parameter("velocity_smoothing_alpha").value
@@ -165,8 +189,10 @@ class PointingControllerNode(Node):
     def _on_target_vector(self, msg: Vector3Stamped) -> None:
         now_mono = time.monotonic()
         vec = (float(msg.vector.x), float(msg.vector.y), float(msg.vector.z))
+        stamp_s = float(msg.header.stamp.sec) + float(msg.header.stamp.nanosec) * 1e-9
+        msg_stamp_s = stamp_s if stamp_s > 0.0 else None
         with self._lock:
-            self._sm.update_target_vector(vec, now_mono)
+            self._sm.update_target_vector(vec, now_mono, msg_stamp_s=msg_stamp_s)
 
     def _on_joint_states(self, msg: JointState) -> None:
         ordered = extract_ordered_joints(msg.name, msg.position, UR_JOINT_NAMES)
@@ -216,11 +242,14 @@ class PointingControllerNode(Node):
         msg.header.stamp.nanosec = 0
         msg.joint_names = list(UR_JOINT_NAMES)
 
-        pt = JointTrajectoryPoint()
-        pt.positions = list(cmd.positions)
-        pt.velocities = list(cmd.velocities)
-        pt.time_from_start = _duration_from_sec(cmd.time_from_start_s)
-        msg.points = [pt]
+        points = []
+        for waypoint in cmd.points:
+            pt = JointTrajectoryPoint()
+            pt.positions = list(waypoint.positions)
+            pt.velocities = list(waypoint.velocities)
+            pt.time_from_start = _duration_from_sec(waypoint.time_from_start_s)
+            points.append(pt)
+        msg.points = points
 
         self._traj_pub.publish(msg)
 
