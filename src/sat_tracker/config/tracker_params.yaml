@@ -1,9 +1,9 @@
 ephemeris_manager_node:
   ros__parameters:
-    # Observer site coordinates (default: Berkeley, CA — update for your room)
-    observer_lat_deg: 37.8719
-    observer_lon_deg: -122.2585
-    observer_elevation_m: 50.0
+    # Observer site coordinates (Tuned for UC Berkeley EECS 106A lab)
+    observer_lat_deg: 37.87493
+    observer_lon_deg: -122.25783
+    observer_elevation_m: 102.7
 
     # Offline-first CelesTrak OMM CSV caching
     celestrak_url: "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=csv"
@@ -12,11 +12,11 @@ ephemeris_manager_node:
     download_timeout_s: 10.0
     offline_only: false
 
-    # Local ENU angular workspace bounds (supports 360/0 North wraparound, e.g. 310 -> 50)
-    el_min_deg: 20.0
+    # Local ENU angular workspace bounds (ceiling half-circle: pan 0->180 deg at yaw=59 -> az 211->31)
+    el_min_deg: 50.0
     el_max_deg: 82.0
-    az_min_deg: 310.0
-    az_max_deg: 50.0
+    az_min_deg: 211.0
+    az_max_deg: 31.0
 
     # Two-stage filtering funnel
     lookahead_window_s: 1200.0        # 20 minutes
@@ -49,17 +49,17 @@ ephemeris_manager_node:
 pointing_controller_node:
   ros__parameters:
     # Room calibration: yaw rotation from ENU (+X=East, +Y=North) to UR7e base_link
-    base_yaw_offset_deg: 0.0
+    base_yaw_offset_deg: 59.0
 
-    # Independent Az/El soft limits (match or tighten ephemeris bounds)
-    az_min_deg: 310.0
-    az_max_deg: 50.0
-    el_min_deg: 20.0
+    # Independent Az/El soft limits (match ephemeris bounds for pan 0->180 half-circle)
+    az_min_deg: 211.0
+    az_max_deg: 31.0
+    el_min_deg: 50.0
     el_max_deg: 82.0
 
     # Conservative joint limits (rad or deg — used in Step 2)
-    pan_min_deg: -160.0
-    pan_max_deg: 160.0
+    pan_min_deg: 0.0
+    pan_max_deg: 180.0
     tilt_min_deg: -85.0
     tilt_max_deg: 5.0
 
@@ -70,7 +70,8 @@ pointing_controller_node:
     slew_settle_tolerance_deg: 1.0
     slew_switch_threshold_deg: 5.0
     min_slew_duration_s: 0.25
-    tracking_lookahead_s: 0.10
+    tracking_lookahead_s: 0.40
+    velocity_smoothing_alpha: 0.25
 
     # Laser I/O (ur_msgs/srv/SetIO)
     dry_run_io: true

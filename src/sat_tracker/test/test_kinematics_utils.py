@@ -206,3 +206,44 @@ def test_state_machine_slew_track_failover_and_watchdog() -> None:
     out5 = sm.step(now_mono_s=4.15)
     assert out5.state == ControllerState.IDLE
     assert out5.laser_on is False
+
+
+def test_tracking_velocity_smoothing_avoids_zero_spikes() -> None:
+    cfg = PointingConfig(
+        base_yaw_offset_deg=59.0,
+        limits=PointingLimits(
+            az_min_deg=211.0,
+            az_max_deg=31.0,
+            el_min_deg=50.0,
+            el_max_deg=82.0,
+            pan_min_deg=0.0,
+            pan_max_deg=180.0,
+        ),
+        control_rate_hz=20.0,
+        tracking_lookahead_s=0.40,
+        velocity_smoothing_alpha=0.25,
+    )
+    sm = PointingStateMachine(cfg)
+    lift, elbow, w2, w3 = DEFAULT_ELEVATED_POSTURE_RAD
+
+    # Move smoothly from az=10 deg to az=0 deg at ~1 deg/tick (20 deg/s)
+    t = 1.0
+    for step_idx in range(6):
+        az = 10.0 - step_idx * 0.5
+        pan = math.radians(90.0 - 59.0 - az)
+        q_cur = (pan, lift, elbow, math.radians(-60.0), w2, w3)
+        sm.update_joint_states(q_cur, now_mono_s=t)
+        sm.update_target_vector(enu_from_az_el(az, 60.0), now_mono_s=t)
+        out = sm.step(now_mono_s=t + 0.01)
+        t += 0.05
+
+    assert out.state == ControllerState.TRACKING
+    pan_vel_before = out.trajectory.velocities[0]
+    assert pan_vel_before > 0.05
+
+    # Control tick runs BEFORE next target_vector arrives: velocity must NOT drop to 0!
+    sm.update_joint_states(q_cur, now_mono_s=t)
+    out_stale = sm.step(now_mono_s=t)
+    assert out_stale.state == ControllerState.TRACKING
+    assert math.isclose(out_stale.trajectory.velocities[0], pan_vel_before, rel_tol=1e-9)
+    assert out_stale.trajectory.positions[0] > out.trajectory.positions[0]

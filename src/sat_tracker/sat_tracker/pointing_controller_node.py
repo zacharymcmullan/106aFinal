@@ -60,7 +60,8 @@ class PointingControllerNode(Node):
         self.declare_parameter("slew_settle_tolerance_deg", 1.0)
         self.declare_parameter("slew_switch_threshold_deg", 5.0)
         self.declare_parameter("min_slew_duration_s", 0.25)
-        self.declare_parameter("tracking_lookahead_s", 0.10)
+        self.declare_parameter("tracking_lookahead_s", 0.40)
+        self.declare_parameter("velocity_smoothing_alpha", 0.25)
 
         self.declare_parameter("dry_run_io", True)
         self.declare_parameter("laser_io_fun", 1)
@@ -108,6 +109,9 @@ class PointingControllerNode(Node):
             ),
             tracking_lookahead_s=float(
                 self.get_parameter("tracking_lookahead_s").value
+            ),
+            velocity_smoothing_alpha=float(
+                self.get_parameter("velocity_smoothing_alpha").value
             ),
         )
 

@@ -73,7 +73,8 @@ class PointingConfig:
     slew_settle_tolerance_deg: float = 1.0
     slew_switch_threshold_deg: float = 5.0
     min_slew_duration_s: float = 0.25
-    tracking_lookahead_s: float = 0.10
+    tracking_lookahead_s: float = 0.40
+    velocity_smoothing_alpha: float = 0.25
 
 
 @dataclass(frozen=True)
@@ -346,8 +347,18 @@ class PointingStateMachine:
     _last_joint_mono_s: float | None = None
     _last_target_enu: tuple[float, float, float] | None = None
     _last_target_mono_s: float | None = None
+    _last_target_seq: int = 0
+    _last_processed_target_seq: int = 0
     _prev_desired_joints: tuple[float, float, float, float, float, float] | None = None
     _prev_desired_mono_s: float | None = None
+    _filtered_vel: tuple[float, float, float, float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    )
     _active_slew_deadline_mono_s: float | None = None
     _active_slew_target: tuple[float, float, float, float, float, float] | None = None
 
@@ -364,10 +375,12 @@ class PointingStateMachine:
     ) -> None:
         self._last_target_enu = v_enu
         self._last_target_mono_s = now_mono_s
+        self._last_target_seq += 1
 
     def _reset_motion_history(self) -> None:
         self._prev_desired_joints = None
         self._prev_desired_mono_s = None
+        self._filtered_vel = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         self._active_slew_deadline_mono_s = None
         self._active_slew_target = None
 
@@ -463,21 +476,38 @@ class PointingStateMachine:
         q_desired = solution.joint_positions
         err_deg = max_joint_error_deg(q_current, q_desired)
 
-        # Estimate desired joint velocity for smooth tracking lookahead
+        # Estimate and EMA-smooth joint velocity only when a fresh target arrives
         max_speed_rad_s = math.radians(max(1.0, self.config.slew_max_joint_speed_deg_s))
-        q_vel = [0.0] * 6
-        if (
-            self._prev_desired_joints is not None
-            and self._prev_desired_mono_s is not None
-            and (now_mono_s - self._prev_desired_mono_s) > 1e-4
-        ):
-            dt = now_mono_s - self._prev_desired_mono_s
-            for i in range(6):
-                raw_v = (q_desired[i] - self._prev_desired_joints[i]) / dt
-                q_vel[i] = max(-max_speed_rad_s, min(max_speed_rad_s, raw_v))
+        if self._last_target_seq != self._last_processed_target_seq:
+            if (
+                self._prev_desired_joints is not None
+                and self._prev_desired_mono_s is not None
+            ):
+                dt = self._last_target_mono_s - self._prev_desired_mono_s
+                if max_joint_error_deg(self._prev_desired_joints, q_desired) > self.config.slew_switch_threshold_deg:
+                    self._filtered_vel = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+                elif dt > 1e-3:
+                    alpha = max(0.01, min(1.0, self.config.velocity_smoothing_alpha))
+                    new_vel = []
+                    for i in range(6):
+                        raw_v = (q_desired[i] - self._prev_desired_joints[i]) / dt
+                        raw_v = max(-max_speed_rad_s, min(max_speed_rad_s, raw_v))
+                        new_vel.append(
+                            alpha * raw_v + (1.0 - alpha) * self._filtered_vel[i]
+                        )
+                    self._filtered_vel = (
+                        new_vel[0],
+                        new_vel[1],
+                        new_vel[2],
+                        new_vel[3],
+                        new_vel[4],
+                        new_vel[5],
+                    )
+            self._prev_desired_joints = q_desired
+            self._prev_desired_mono_s = self._last_target_mono_s
+            self._last_processed_target_seq = self._last_target_seq
 
-        self._prev_desired_joints = q_desired
-        self._prev_desired_mono_s = now_mono_s
+        q_vel = self._filtered_vel
 
         # 2. State transitions: SLEWING vs TRACKING
         if self.state in (ControllerState.IDLE, ControllerState.FAULT):
@@ -538,12 +568,14 @@ class PointingStateMachine:
             1.0 / max(1.0, self.config.control_rate_hz),
             self.config.tracking_lookahead_s,
         )
+        age_s = max(0.0, min(0.25, now_mono_s - self._last_target_mono_s))
         pan_min_rad = math.radians(self.config.limits.pan_min_deg)
         pan_max_rad = math.radians(self.config.limits.pan_max_deg)
         tilt_min_rad = math.radians(self.config.limits.tilt_min_deg)
         tilt_max_rad = math.radians(self.config.limits.tilt_max_deg)
 
-        q_cmd = [q_desired[i] + q_vel[i] * lookahead_s for i in range(6)]
+        horizon_s = age_s + lookahead_s
+        q_cmd = [q_desired[i] + q_vel[i] * horizon_s for i in range(6)]
         q_cmd[0] = max(pan_min_rad, min(pan_max_rad, q_cmd[0]))
         q_cmd[3] = max(tilt_min_rad, min(tilt_max_rad, q_cmd[3]))
 
