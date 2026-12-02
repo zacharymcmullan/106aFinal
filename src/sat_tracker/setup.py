@@ -24,6 +24,7 @@ setup(
     entry_points={
         "console_scripts": [
             "ephemeris_manager_node = sat_tracker.ephemeris_manager_node:main",
+            "pointing_controller_node = sat_tracker.pointing_controller_node:main",
         ],
     },
 )

@@ -68,8 +68,15 @@ pointing_controller_node:
     control_rate_hz: 20.0
     slew_max_joint_speed_deg_s: 45.0
     slew_settle_tolerance_deg: 1.0
+    slew_switch_threshold_deg: 5.0
+    min_slew_duration_s: 0.25
+    tracking_lookahead_s: 0.10
 
     # Laser I/O (ur_msgs/srv/SetIO)
     dry_run_io: true
     laser_io_fun: 1
     laser_io_pin: 0
+
+    # Controller topics / services
+    trajectory_topic: "/scaled_joint_trajectory_controller/joint_trajectory"
+    set_io_service: "/io_and_status_controller/set_io"

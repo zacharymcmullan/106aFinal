@@ -38,61 +38,89 @@ Start with Step 1: confirm the package structure and generate the scaffolding an
 
 
 
-# sat_tracker (Step 1: Ephemeris & Target Selection)
+# sat_tracker
 
-Offline-first ROS 2 Python (`rclpy`) package for indoor UR7e laser satellite tracking.
+Offline-first ROS 2 Python (`rclpy`) package for indoor UR7e laser satellite tracking (Step 1: Ephemeris & Target Selection + Step 2: 2-DOF Turret Pointing Controller).
 
 ## Package Layout
 
 ```text
 106aFinal/
+├── DESIGN.md
 ├── pytest.ini
 ├── requirements.txt
 └── src/sat_tracker/
+    ├── package.xml
+    ├── setup.py / setup.cfg
     ├── config/tracker_params.yaml
+    ├── launch/sat_tracker.launch.py
     ├── sat_tracker/
-    │   ├── satellite_selector.py      # Pure-Python, ROS-free orbital & failover logic
-    │   └── ephemeris_manager_node.py  # ROS 2 node publishing ENU target vectors & status
+    │   ├── satellite_selector.py       # Pure-Python orbital & failover logic
+    │   ├── ephemeris_manager_node.py   # ROS 2 node publishing ENU vectors & status
+    │   ├── kinematics_utils.py         # Pure-Python UR7e turret IK & state machine
+    │   └── pointing_controller_node.py # ROS 2 node driving UR7e trajectories & SetIO
     └── test/
-        └── test_satellite_selector.py # pytest unit tests
+        ├── test_satellite_selector.py  # pytest unit tests (Step 1)
+        └── test_kinematics_utils.py    # pytest unit tests (Step 2)
 ```
 
-## Step 1 Verification (Standalone, No Robot Required)
+## 1. Install Dependencies & Run Unit Tests
 
-### 1. Install Python Dependencies
 ```bash
 pip install -r requirements.txt
+pytest -v
 ```
+*(If ROS 2 `launch_testing` is on `PYTHONPATH` and conflicts with your `pytest` version, run `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -v` or `pip install "pytest>=7.0,<8.0"`.)*
 
-### 2. Run Pure-Python Unit Tests
-```bash
-pytest
-```
+## 2. Build the ROS 2 Package
 
-### 3. Build the ROS 2 Package
 ```bash
+source /opt/ros/<distro>/setup.bash   # e.g. humble or jazzy
 colcon build --packages-select sat_tracker
 source install/setup.bash
 ```
 
-### 4. Run `ephemeris_manager_node` Standalone
+## 3. Step 1 Verification (Standalone, No Robot Required)
+
+Run `ephemeris_manager_node` standalone (add `-p use_sim_time_offset:=true -p sim_time_offset_s:=600.0 -p time_scale:=10.0` to fast-forward passes during rehearsal):
 ```bash
 ros2 run sat_tracker ephemeris_manager_node \
   --ros-args --params-file src/sat_tracker/config/tracker_params.yaml
 ```
 
-To test fast-forwarding passes during rehearsal (10x speed, +600 s offset):
-```bash
-ros2 run sat_tracker ephemeris_manager_node \
-  --ros-args --params-file src/sat_tracker/config/tracker_params.yaml \
-  -p use_sim_time_offset:=true -p sim_time_offset_s:=600.0 -p time_scale:=10.0
-```
-
-### 5. Inspect Topics & Trigger Obstruction Failover
 In separate terminals (after `source install/setup.bash`):
 ```bash
-ros2 topic echo /sat_tracker/target_vector
-ros2 topic echo /sat_tracker/status
+ros2 topic hz /sat_tracker/target_vector
+ros2 topic echo /sat_tracker/status --full-length
 ros2 service call /sat_tracker/obstruct_target std_srvs/srv/Trigger {}
 ```
-Calling `/sat_tracker/obstruct_target` twice within `obstruct_cooldown_s` (default 2.5 s) will reject the second trigger; otherwise it blacklists the active NORAD ID for `blacklist_ttl_s` (120 s) and switches to a backup satellite preferring >= 25° separation.
+- Calling `/sat_tracker/obstruct_target` twice within `obstruct_cooldown_s` (`2.5 s`) rejects the second call; otherwise it blacklists the active NORAD ID for `blacklist_ttl_s` (`120 s`) and switches to a backup preferring `>= 25°` separation.
+- Once `~/.cache/sat_tracker/starlink.csv` is populated, pass `-p offline_only:=true` to verify zero-network operation (`cache_source: "offline_cache"`).
+
+## 4. Step 2 Verification (Full Stack with Mock UR7e + RViz)
+
+Launch `ur_robot_driver` (fake/mock hardware + RViz), `ephemeris_manager_node`, and `pointing_controller_node` together:
+```bash
+ros2 launch sat_tracker sat_tracker.launch.py \
+  ur_type:=ur7e \
+  use_mock_hardware:=true \
+  launch_rviz:=true \
+  dry_run_io:=true \
+  use_sim_time_offset:=true \
+  sim_time_offset_s:=600.0 \
+  time_scale:=10.0
+```
+*(Pass `ur_type:=ur5e` if your installed `ur_robot_driver` does not yet include `ur7e`.)*
+
+In separate terminals:
+```bash
+ros2 control list_controllers
+ros2 topic echo /pointing_controller/state
+ros2 topic hz /scaled_joint_trajectory_controller/joint_trajectory
+ros2 service call /sat_tracker/obstruct_target std_srvs/srv/Trigger {}
+```
+**What to verify:**
+- `scaled_joint_trajectory_controller` and `joint_state_broadcaster` are `active`.
+- On startup, `/pointing_controller/state` moves `IDLE -> SLEWING` (arm lifts into upright turret posture, `Laser [DRY-RUN] -> OFF`) and then `TRACKING` (`Laser [DRY-RUN] -> ON`).
+- Calling `/sat_tracker/obstruct_target` immediately drops the controller to `SLEWING` (`Laser [DRY-RUN] -> OFF`), slews smoothly to the new satellite in RViz, and returns to `TRACKING` (`Laser [DRY-RUN] -> ON`).
+- Stopping `ephemeris_manager_node` triggers `FAULT` within `watchdog_timeout_s` (`0.5 s`) with laser `OFF`, and restarting it recovers cleanly via `SLEWING -> TRACKING`.

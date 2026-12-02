@@ -1,0 +1,208 @@
+"""Unit tests for pure-Python kinematics_utils and PointingStateMachine."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from sat_tracker.kinematics_utils import (
+    DEFAULT_ELEVATED_POSTURE_RAD,
+    UR_JOINT_NAMES,
+    ControllerState,
+    PointingConfig,
+    PointingLimits,
+    PointingStateMachine,
+    az_el_from_enu,
+    clamp_az_el,
+    enu_to_base_link,
+    extract_ordered_joints,
+    select_nearest_pan_rad,
+    solve_turret_ik,
+    ur7e_tool0_z_in_base,
+)
+from sat_tracker.satellite_selector import angular_separation_deg, enu_from_az_el
+
+
+def test_enu_to_base_link_yaw_offset() -> None:
+    north_enu = (0.0, 1.0, 0.0)
+    # If base_link +X faces North (yaw = +90 deg CCW from East), North maps to +X_base
+    v_base = enu_to_base_link(north_enu, base_yaw_offset_deg=90.0)
+    assert math.isclose(v_base[0], 1.0, abs_tol=1e-9)
+    assert math.isclose(v_base[1], 0.0, abs_tol=1e-9)
+    assert math.isclose(v_base[2], 0.0, abs_tol=1e-9)
+
+    east_enu = (1.0, 0.0, 0.0)
+    # East is 90 deg clockwise of North -> -Y_base
+    v_base_e = enu_to_base_link(east_enu, base_yaw_offset_deg=90.0)
+    assert math.isclose(v_base_e[0], 0.0, abs_tol=1e-9)
+    assert math.isclose(v_base_e[1], -1.0, abs_tol=1e-9)
+
+
+def test_turret_ik_matches_ur7e_forward_kinematics() -> None:
+    limits = PointingLimits(
+        az_min_deg=310.0,
+        az_max_deg=50.0,
+        el_min_deg=20.0,
+        el_max_deg=82.0,
+        pan_min_deg=-160.0,
+        pan_max_deg=160.0,
+        tilt_min_deg=-85.0,
+        tilt_max_deg=5.0,
+    )
+    # Base +X faces North (yaw = 90 deg) so North workspace sits near pan = 0 deg
+    yaw_offset = 90.0
+    for az_deg in (315.0, 355.0, 0.0, 20.0, 45.0):
+        for el_deg in (20.0, 45.0, 75.0, 82.0):
+            v_enu = enu_from_az_el(az_deg, el_deg)
+            sol = solve_turret_ik(
+                v_enu=v_enu,
+                base_yaw_offset_deg=yaw_offset,
+                limits=limits,
+                current_pan_rad=0.0,
+            )
+            assert sol is not None
+            assert not sol.az_el_clamped
+            assert not sol.joints_clamped
+
+            v_base_expected = enu_to_base_link(v_enu, yaw_offset)
+            v_tool0_fk = ur7e_tool0_z_in_base(sol.joint_positions)
+            err_deg = angular_separation_deg(v_base_expected, v_tool0_fk)
+            assert err_deg < 1e-6
+
+
+def test_independent_az_el_and_joint_clamping() -> None:
+    limits = PointingLimits(
+        az_min_deg=310.0,
+        az_max_deg=50.0,
+        el_min_deg=20.0,
+        el_max_deg=82.0,
+        pan_min_deg=-160.0,
+        pan_max_deg=160.0,
+        tilt_min_deg=-85.0,
+        tilt_max_deg=5.0,
+    )
+    # Azimuth 70 deg is closer to 50 than 310; el 10 deg clamps up to 20 deg
+    az_c, el_c, was_clamped = clamp_az_el(70.0, 10.0, limits)
+    assert was_clamped
+    assert math.isclose(az_c, 50.0, abs_tol=1e-9)
+    assert math.isclose(el_c, 20.0, abs_tol=1e-9)
+
+    # Azimuth 280 deg is closer to 310 than 50; el 89 deg clamps down to 82 deg
+    az_c2, el_c2, was_clamped2 = clamp_az_el(280.0, 89.0, limits)
+    assert was_clamped2
+    assert math.isclose(az_c2, 310.0, abs_tol=1e-9)
+    assert math.isclose(el_c2, 82.0, abs_tol=1e-9)
+
+    # Pan deadzone clamping when full 360 az is open but pan is limited to [-160, 160]
+    pan_rad, pan_clamped = select_nearest_pan_rad(
+        raw_pan_rad=math.radians(175.0),
+        current_pan_rad=math.radians(150.0),
+        pan_min_rad=math.radians(-160.0),
+        pan_max_rad=math.radians(160.0),
+    )
+    assert pan_clamped
+    assert math.isclose(math.degrees(pan_rad), 160.0, abs_tol=1e-6)
+
+
+def test_pan_wraparound_picks_shortest_safe_path() -> None:
+    pan_min = math.radians(-160.0)
+    pan_max = math.radians(160.0)
+
+    # Raw pan = -150 deg is valid directly; if current pan is -140 deg, stay at -150 deg
+    chosen, clamped = select_nearest_pan_rad(
+        raw_pan_rad=math.radians(-150.0),
+        current_pan_rad=math.radians(-140.0),
+        pan_min_rad=pan_min,
+        pan_max_rad=pan_max,
+    )
+    assert not clamped
+    assert math.isclose(math.degrees(chosen), -150.0, abs_tol=1e-6)
+
+    # With wider limits [-200, 200], raw pan +170 deg has -190 deg equivalent near -160 deg
+    chosen_wrap, clamped_wrap = select_nearest_pan_rad(
+        raw_pan_rad=math.radians(170.0),
+        current_pan_rad=math.radians(-165.0),
+        pan_min_rad=math.radians(-200.0),
+        pan_max_rad=math.radians(200.0),
+    )
+    assert not clamped_wrap
+    assert math.isclose(math.degrees(chosen_wrap), -190.0, abs_tol=1e-6)
+
+
+def test_extract_ordered_joints_reorders_arbitrary_names() -> None:
+    reversed_names = list(reversed(UR_JOINT_NAMES))
+    reversed_pos = [0.6, 0.5, 0.4, 0.3, 0.2, 0.1]
+    ordered = extract_ordered_joints(reversed_names, reversed_pos)
+    assert ordered == (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
+
+    assert extract_ordered_joints(["shoulder_pan_joint"], [0.0]) is None
+    assert az_el_from_enu((0.0, 0.0, 0.0)) is None
+
+
+def test_state_machine_slew_track_failover_and_watchdog() -> None:
+    cfg = PointingConfig(
+        base_yaw_offset_deg=90.0,
+        limits=PointingLimits(),
+        watchdog_timeout_s=0.5,
+        control_rate_hz=20.0,
+        slew_max_joint_speed_deg_s=45.0,
+        slew_settle_tolerance_deg=1.0,
+        slew_switch_threshold_deg=5.0,
+        min_slew_duration_s=0.25,
+        tracking_lookahead_s=0.10,
+    )
+    sm = PointingStateMachine(cfg)
+
+    # Startup without messages -> IDLE, laser OFF
+    out0 = sm.step(now_mono_s=1.0)
+    assert out0.state == ControllerState.IDLE
+    assert out0.laser_on is False
+    assert out0.trajectory is None
+
+    # Arm starts at all-zeros; target at North (az=0, el=45) arrives
+    q_home = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    v_target1 = enu_from_az_el(0.0, 45.0)
+    sm.update_joint_states(q_home, now_mono_s=1.05)
+    sm.update_target_vector(v_target1, now_mono_s=1.05)
+
+    out1 = sm.step(now_mono_s=1.10)
+    assert out1.state == ControllerState.SLEWING
+    assert out1.laser_on is False
+    assert out1.trajectory is not None
+    assert out1.trajectory.time_from_start_s >= 1.5  # >=90 deg move at 45 deg/s
+
+    # Simulate robot reaching target within settle tolerance -> TRACKING, laser ON
+    lift, elbow, w2, w3 = DEFAULT_ELEVATED_POSTURE_RAD
+    q_settled = (0.0, lift, elbow, math.radians(-45.0), w2, w3)
+    sm.update_joint_states(q_settled, now_mono_s=3.20)
+    sm.update_target_vector(v_target1, now_mono_s=3.20)
+
+    out2 = sm.step(now_mono_s=3.25)
+    assert out2.state == ControllerState.TRACKING
+    assert out2.laser_on is True
+    assert out2.trajectory is not None
+
+    # Obstruction failover jump (~35 deg away) -> immediately SLEWING with laser OFF
+    v_target2 = enu_from_az_el(40.0, 45.0)
+    sm.update_joint_states(q_settled, now_mono_s=3.30)
+    sm.update_target_vector(v_target2, now_mono_s=3.30)
+
+    out3 = sm.step(now_mono_s=3.30)
+    assert out3.state == ControllerState.SLEWING
+    assert out3.laser_on is False
+    assert out3.trajectory is not None
+
+    # Watchdog timeout on target_vector -> FAULT, laser OFF, no trajectory
+    sm.update_joint_states(q_settled, now_mono_s=4.00)
+    out4 = sm.step(now_mono_s=4.05)  # last target_vector was at 3.30 (> 0.5s ago)
+    assert out4.state == ControllerState.FAULT
+    assert out4.laser_on is False
+    assert out4.trajectory is None
+    assert out4.reason == "target_vector_timeout"
+
+    # Zero target vector recovers cleanly to IDLE with laser OFF
+    sm.update_target_vector((0.0, 0.0, 0.0), now_mono_s=4.10)
+    out5 = sm.step(now_mono_s=4.15)
+    assert out5.state == ControllerState.IDLE
+    assert out5.laser_on is False
