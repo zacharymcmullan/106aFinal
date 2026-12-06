@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'cloud_detector = sat_vision.cloud_detector_node:main',
             'depth_processor = sat_vision.depth_processor_node:main',
+            'static_tf = sat_vision.static_tf_node:main',
         ],
     },
 )
