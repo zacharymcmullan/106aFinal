@@ -4,9 +4,9 @@
 
 The `sat_vision` ROS 2 package provides a camera-based obstacle detection and localization pipeline for the satellite tracking project.
 
-Its purpose is to detect physical obstacles (initially cardboard clouds) that obstruct the laser's line of sight to a tracked satellite. When an obstruction is confirmed, the vision system will communicate with the existing `sat_tracker` package to request a new satellite target.
+Its purpose is to detect physical obstacles (cardboard / paper clouds) that block the laser's line of sight to a tracked satellite. When an obstruction is confirmed, the vision system asks the existing `sat_tracker` package for a new satellite target.
 
-The vision system uses a wrist-mounted Intel RealSense D435i camera on the UR7e robot.
+The vision system uses a wrist-mounted Intel RealSense D435i camera on the UR7e robot, facing the same direction as the flange (and the laser).
 
 ## 1. System Architecture
 
@@ -15,81 +15,97 @@ The project uses two modular ROS 2 packages:
 - **`sat_tracker`**: Handles satellite tracking, target selection, satellite propagation, and robot pointing control.
 - **`sat_vision`**: Handles camera input, obstacle detection, depth processing, and geometric obstruction checks.
 
-The packages communicate through ROS 2 topics and services rather than directly importing each other's Python modules.
+The packages communicate only through ROS 2 topics, services and TF. Neither imports the other's Python modules.
 
-### Planned processing pipeline
+### Processing pipeline
 
 1. Capture RGB and depth images from the RealSense camera.
-2. Detect cloud-like objects in the RGB image using HSV color segmentation.
-3. Extract the corresponding aligned depth pixels.
-4. Estimate the obstacle's 3D position and dimensions.
-5. Transform the obstacle coordinates into the robot's `base_link` frame.
-6. Model the laser as a 3D ray.
-7. Determine whether the obstacle intersects the laser's line of sight.
-8. If an obstruction is confirmed, request a target change from `sat_tracker`.
+2. Detect cloud-like objects in the RGB image using HSV color segmentation → a 2D polygon.
+3. Extract the aligned depth pixels inside that polygon.
+4. Fit a plane to them and lift the polygon onto it → a flat 3D polygon in the camera frame.
+5. Transform the polygon into the robot's `base_link` frame (TF2, at the image's timestamp).
+6. Model the laser as a 3D ray: the origin of `laser_link` and its +Z axis.
+7. Test whether the ray passes through the polygon (with a safety margin).
+8. After several consecutive hits while tracking, call `/sat_tracker/obstruct_target`.
+
+### Nodes and topics
+
+```text
+realsense2_camera ──RGB──► cloud_detector_node ──/sky_vision/cloud (2D polygon, JSON)──┐
+        │                                                                              ▼
+        └──aligned depth + camera_info──────────────────────────────► depth_processor_node
+                                                                               │
+                         /sky_vision/obstacle_3d (plane + 3D polygon in camera_color_optical_frame)
+                                                                               ▼
+static_tf_node ──TF──► ┌────────────────────────────────────────┐ ◄── /pointing_controller/state
+UR driver ─────TF──►   │        obstruction_checker_node        │
+                       │ TF → base_link, ray vs polygon, debounce│
+                       └───────────────────┬────────────────────┘
+                                           ▼
+                    /sat_tracker/obstruct_target (std_srvs/Trigger) ──► sat_tracker switches satellite
+```
+
+### TF tree
+
+Each mount is described once, relative to the flange. tf2 chains these together, so the camera→laser transform never has to be written by hand:
+
+```text
+base_link
+  └─ … wrist_3_link ─ flange ─ tool0      ← UR driver (robot_state_publisher, from /joint_states)
+                                 ├─ camera_link                  ← static_tf_node (PLACEHOLDER values)
+                                 │    └─ camera_color_optical_frame  ← realsense2_camera
+                                 └─ laser_link                   ← static_tf_node (PLACEHOLDER values)
+```
+
+`tool0` +Z points straight out of the flange. It has the same origin and axes as `wrist_3_link`, and it is the axis `sat_tracker`'s turret IK aims at the satellite. With zero laser offsets, `laser_link` is exactly that beam.
 
 ## 2. Package Structure
 
 ```text
-src/
-├── sat_tracker/
-│   └── ...
-│
-└── sat_vision/
-    ├── package.xml
-    ├── setup.py
-    ├── setup.cfg
-    ├── README.md
-    ├── config/
-    ├── launch/
-    ├── test/
-    │
-    └── sat_vision/
-        ├── __init__.py
-        ├── cloud_detector.py
-        ├── cloud_detector_node.py
-        ├── tuner_node.py
-        ├── depth_utils.py
-        └── vision_geometry.py
+sat_vision/
+├── package.xml / setup.py / setup.cfg
+├── README.md
+├── config/
+│   └── vision_params.yaml           # All tunable values, including PLACEHOLDER mount offsets
+├── launch/
+│   └── sat_vision.launch.py         # Static TF + detector + depth processor + checker (+ camera)
+├── sat_vision/
+│   ├── cloud_detector.py            # Pure Python: HSV segmentation → polygon
+│   ├── cloud_detector_node.py       # ROS wrapper
+│   ├── depth_utils.py               # Pure Python: polygon + depth → plane + 3D polygon
+│   ├── depth_processor_node.py      # ROS wrapper (+ RViz point cloud and outline)
+│   ├── obstruction_geometry.py      # Pure Python: transforms, plane fit, ray vs polygon
+│   ├── obstruction_checker_node.py  # ROS: TF, gating, debounce, service call
+│   ├── static_tf_node.py            # ROS: tool0 → camera_link and tool0 → laser_link
+│   └── depth.py                     # Older bbox depth helper (no longer used)
+└── test/
+    ├── test_obstruction_geometry.py # Unit tests (pure Python)
+    ├── test_depth_utils.py          # Unit tests on synthetic depth images
+    └── test_copyright.py, test_flake8.py, test_pep257.py   # ament linters (need ROS)
 ```
 
-The package separates image-processing algorithms from ROS 2 node implementations.
+As in `sat_tracker`, the math lives in ROS-free modules with unit tests, and the `*_node.py` files are thin wrappers.
 
-## 3. Implemented Components
+## 3. Components
 
 ### A. RGB Cloud Detection
 
-Files:
-- `cloud_detector.py`
-- `cloud_detector_node.py`
+Files: `cloud_detector.py`, `cloud_detector_node.py`
 
-The detector uses HSV color segmentation and OpenCV contour processing to identify cloud-like objects in RGB images.
+The detector uses HSV color segmentation and OpenCV contour processing to find the largest blob in range. The current thresholds detect black paper (`v_max: 90`).
 
 It:
 - Converts RGB images into HSV.
 - Applies configurable color thresholds.
-- Uses image processing and morphological operations to clean the segmentation.
-- Extracts qualifying contours.
-- Computes normalized bounding boxes, centroids, and polygon coordinates.
-- Determines whether a qualifying obstacle is present.
+- Cleans the mask with morphological operations.
+- Keeps the largest contour that is above `min_area_frac`.
+- Outputs a normalized bounding box, centroid and simplified polygon (`poly_epsilon_frac`).
 
-The ROS 2 wrapper subscribes to:
-
-```text
-/camera/camera/color/image_raw
-```
-
-It publishes detection information as JSON:
-
-```text
-/sky_vision/cloud
-```
-
-The JSON output includes:
+Subscribes to `/camera/camera/color/image_raw` and publishes JSON on `/sky_vision/cloud`:
 
 | Field | Description |
 |---|---|
-| `stamp` | Source image timestamp |
+| `stamp` | Source image timestamp (s) |
 | `frame_id` | Camera frame |
 | `width`, `height` | Image dimensions |
 | `detected` | Detection state |
@@ -99,23 +115,11 @@ The JSON output includes:
 | `polygon` | Normalized contour coordinates |
 | `proc_ms` | Processing time |
 
-Bounding boxes and polygon coordinates are normalized to the range [0, 1].
-
-The detector also publishes an annotated debug image:
-
-```text
-/sky_vision/debug_image
-```
-
-Debug publishing is enabled by default and runs at approximately 5 Hz.
-
-The node supports live HSV and image-processing parameter adjustments through ROS 2 parameters.
+An annotated debug image is published on `/sky_vision/debug_image` (about 5 Hz). HSV and image-processing parameters can be changed live with `ros2 param set /cloud_detector_node <name> <value>`.
 
 ### B. Depth Camera Configuration
 
 The camera is an Intel RealSense D435i mounted on the UR7e wrist.
-
-Relevant topics:
 
 | Topic | Purpose |
 |---|---|
@@ -124,165 +128,148 @@ Relevant topics:
 | `/camera/camera/aligned_depth_to_color/image_raw` | Depth aligned to RGB |
 | `/camera/camera/aligned_depth_to_color/camera_info` | Aligned depth intrinsics |
 
-Depth alignment was enabled:
+Depth alignment must be on (`sat_vision.launch.py start_camera:=true` does this, or run `ros2 param set /camera/camera align_depth.enable true`). The aligned stream was verified at about 28–30 Hz, `16UC1`, 640 × 480, frame `camera_color_optical_frame`.
 
-```bash
-ros2 param set /camera/camera align_depth.enable true
-```
+Verified aligned intrinsics: `fx = 613.734375`, `fy = 613.934387`, `cx = 313.842224`, `cy = 243.751633`. The depth processor now reads these from `camera_info` and uses the values above only as a fallback until the first message arrives.
 
-The aligned depth stream was verified to publish continuously at approximately 28–30 Hz.
+**Depth scale:** 0.001 m per raw unit is still a PLACEHOLDER (see section 5).
 
-The aligned depth image uses:
+### C. 3D Polygon Estimation
 
-```text
-Encoding: 16UC1
-Frame: camera_color_optical_frame
-Resolution: 640 x 480
-```
+Files: `depth_utils.py`, `depth_processor_node.py`
 
-The aligned depth camera intrinsics are:
+The cardboard is flat, so it is modelled as a polygon on a plane:
 
-```text
-fx = 613.734375
-fy = 613.934387
-cx = 313.842224
-cy = 243.751633
-```
+1. Rasterize the detector's polygon into a pixel mask.
+2. Keep valid depth pixels inside it, then drop outliers far from the median depth (for example, rim pixels that see the ceiling behind the cardboard).
+3. Back-project them with the pinhole model: `X = (u - cx)·Z/fx`, `Y = (v - cy)·Z/fy`.
+4. Fit a plane with SVD.
+5. Cast a camera ray through each polygon vertex and intersect it with the plane. Depth is least reliable on the object's edge, so vertex depths are taken from the plane, not from the depth image.
+6. If the plane fit is poor (`plane_rms_m > max_plane_rms_m`) or the plane is seen edge-on, fall back to a flat polygon at the median depth (`plane_fallback: true`).
 
-These intrinsics correspond to the aligned RGB/depth image. The original depth camera intrinsics should not be used for this aligned stream.
+Publishes (all in `camera_color_optical_frame`, stamped with the RGB image time):
 
-**Depth scale:** A provisional conversion of 0.001 meters per raw depth unit is being used for 16-bit depth images. This assumption still requires validation against an object at a known physical distance.
+| Topic | Type | Contents |
+|---|---|---|
+| `/sky_vision/obstacle_3d` | `std_msgs/String` (JSON) | `stamp {sec, nanosec}`, `frame_id`, `vertices_xyz_m`, `plane_point_xyz_m`, `plane_normal`, `plane_rms_m`, `plane_fallback`, `center_xyz_m`, `min/max/size_xyz_m`, `median_depth_m`, `valid_pixels`, `polygon_px` |
+| `/sky_vision/obstacle_center` | `geometry_msgs/PointStamped` | Median point |
+| `/sky_vision/obstacle_points` | `sensor_msgs/PointCloud2` | Filtered points (every `points_stride`th), for RViz |
+| `/sky_vision/obstacle_marker` | `visualization_msgs/Marker` | Polygon outline, for RViz |
 
-### C. 3D Depth Processing
+### D. Static Mount Transforms
 
-File:
-- `depth_utils.py`
+File: `static_tf_node.py`
 
-A depth-processing implementation has been prepared to estimate obstacle geometry from the RGB detection and corresponding aligned depth pixels.
+Publishes `tool0 → camera_link` and `tool0 → laser_link` once, as latched static transforms. The camera rotation is built as "camera looks along tool0 +Z" plus small roll/pitch/yaw corrections, so tuning means adjusting a few degrees rather than writing a rotation matrix. It does **not** publish the optical frame: `realsense2_camera` already publishes `camera_link → camera_color_optical_frame`, and a frame may only have one parent.
 
-The processing approach:
-1. Receives the normalized detection polygon.
-2. Converts polygon coordinates into image pixels.
-3. Creates a mask for the detected region.
-4. Extracts valid depth measurements within that region.
-5. Filters invalid and outlier depth values.
-6. Converts image pixels into 3D camera coordinates using the camera intrinsics.
-7. Estimates the obstacle center and approximate 3D bounds.
+### E. Obstruction Check
 
-The pinhole camera projection is:
+Files: `obstruction_geometry.py`, `obstruction_checker_node.py`
 
-```text
-X = (u - cx) * Z / fx
-Y = (v - cy) * Z / fy
-Z = depth
-```
+For each `/sky_vision/obstacle_3d` message:
 
-The implementation is intended to publish:
+1. **Gate:** only counts while `/pointing_controller/state` is `TRACKING`. During `SLEWING` the laser is off and the beam sweeps through everything.
+2. **Step 5:** `lookup_transform(base_link, camera_color_optical_frame, image_stamp)`, then move the polygon into `base_link`. A rigid transform keeps a flat polygon exact, unlike an axis-aligned box, which would have to grow.
+3. **Step 6:** `lookup_transform(base_link, laser_link, image_stamp)`. The beam is its origin and +Z column.
+4. **Step 7:** intersect the beam with the polygon's plane, express the hit point in 2D plane coordinates, and run a point-in-polygon test (concave shapes are fine). A beam within `hit_margin_m` of the edge also counts.
+5. **Step 8:** after `hits_to_confirm` consecutive hits (no more than `max_hit_gap_s` apart), call `/sat_tracker/obstruct_target`, then hold off for `trigger_holdoff_s`. `sat_tracker` blacklists the satellite, enforces its own cooldown, and picks a backup at least 25° away.
 
-```text
-/sky_vision/obstacle_center
-/sky_vision/obstacle_3d
-```
+Both lookups use the image timestamp, so the arm pose matches what the camera saw even while the arm is moving. Lookups never block: if TF has not arrived yet, the obstacle is retried on the next tick until it is `max_obstacle_age_s` old.
 
-The center is represented as a `geometry_msgs/PointStamped`, and the additional obstacle information is published as JSON.
+Publishes `/sky_vision/obstruction` (JSON status for every evaluation) and `/sky_vision/obstruction_markers`: the beam (green = clear, red = blocked while tracking, orange = would block but not tracking), the polygon in `base_link`, and the hit point.
 
-The depth processor also associates RGB detections with nearby depth frames using image timestamps.
+## 4. Running
 
-**Validation status:** The aligned depth stream and camera intrinsics have been verified. The full obstacle localization output still needs to be tested with a detected object.
-
-## 4. Running the Vision Package
-
-Build the package:
+Build and source:
 
 ```bash
 cd ~/final_proj/src
 colcon build --packages-select sat_vision --symlink-install
+source install/setup.bash
 ```
 
-Source the workspace:
+Run the unit tests (pure Python, no ROS needed), from the repository root:
 
 ```bash
-source ~/final_proj/src/install/setup.bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -v
 ```
 
-Start the cloud detector:
+### Full system
 
 ```bash
-ros2 run sat_vision cloud_detector
+# Terminal 1: robot + tracker (see the top-level README)
+ros2 launch sat_tracker sat_tracker.launch.py start_ur_driver:=false dry_run_io:=true offline_only:=true
+
+# Terminal 2: camera + vision pipeline
+ros2 launch sat_vision sat_vision.launch.py start_camera:=true
 ```
 
-Start the depth processor in a separate terminal once its implementation is installed and ready:
+Leave out `start_camera:=true` if the RealSense driver is already running (check that `align_depth.enable` is true).
+
+### Vision only, without sat_tracker
+
+`require_tracking:=false` makes the checker act on hits even with no `/pointing_controller/state`. The UR driver must still be running so `base_link → tool0` exists.
 
 ```bash
-ros2 run sat_vision depth_processor
+ros2 launch sat_vision sat_vision.launch.py start_camera:=true require_tracking:=false
 ```
 
-## 5. Debugging and Monitoring
+Individual nodes can still be run with `ros2 run sat_vision <cloud_detector|depth_processor|obstruction_checker|static_tf> --ros-args --params-file src/sat_vision/config/vision_params.yaml`.
 
-View available vision topics:
+## 5. Tuning the Placeholders
+
+Every value marked `PLACEHOLDER` in `config/vision_params.yaml` needs checking on the robot. Suggested order:
+
+1. **Depth scale.** Hold the cardboard flat at a measured distance (for example 1.00 m from the camera's front glass) and compare with `median_depth_m` from `ros2 topic echo /sky_vision/obstacle_3d`. Also check that the black paper returns depth at all: matte black can absorb the D435i's infrared pattern. The depth processor warns "insufficient valid depth" when that happens.
+2. **Camera roll.** In RViz (Fixed Frame `base_link`), add the RealSense point cloud (`ros2 param set /camera/camera pointcloud.enable true`, topic `/camera/camera/depth/color/points`) and the TF display. Move the arm and check that the room stays still in RViz. If the cloud is rotated about the view axis, change `camera_roll_deg` (most likely in 90° steps).
+3. **Camera position and small angles.** Measure `camera_xyz_m` from the flange centre to the camera's depth module. Then fine-tune `camera_pitch_deg` / `camera_yaw_deg` until a known object (a wall corner, the table edge) lines up while the arm moves.
+4. **Laser.** Measure `laser_xyz_m` (laser exit point relative to the flange centre). Turn the laser on, point it at a wall, and compare the dot with the RViz beam marker. Adjust `laser_pitch_deg` / `laser_yaw_deg` if the real beam is not straight along the flange axis.
+5. **Detection behaviour.** Adjust `hit_margin_m` and `hits_to_confirm` until blocking the beam triggers quickly and holding the cardboard near (but not in) the beam does not.
+
+Parameters can be changed in the YAML (then relaunch) or live with `ros2 param set`. The static TF node reads its values only at startup.
+
+## 6. Debugging and Monitoring
 
 ```bash
-ros2 topic list | grep sky_vision
+ros2 topic echo /sky_vision/cloud          # 2D detections
+ros2 topic echo /sky_vision/obstacle_3d    # 3D polygon and plane
+ros2 topic echo /sky_vision/obstruction    # hit / miss decisions
+ros2 topic echo /pointing_controller/state # gate for the checker
+ros2 run tf2_ros tf2_echo base_link laser_link
+ros2 run tf2_tools view_frames             # PDF of the TF tree
+ros2 run rqt_image_view rqt_image_view     # select /sky_vision/debug_image
 ```
 
-Inspect cloud detections:
+Useful RViz displays (Fixed Frame `base_link`): TF, PointCloud2 `/sky_vision/obstacle_points`, Marker `/sky_vision/obstacle_marker`, MarkerArray `/sky_vision/obstruction_markers`.
 
-```bash
-ros2 topic echo /sky_vision/cloud
-```
+## 7. Development Status
 
-View debug images:
+### Done (untested on hardware)
 
-```bash
-ros2 run rqt_image_view rqt_image_view
-```
+- [x] RGB detection → aligned depth → plane fit → 3D polygon (`depth_utils.py`, unit tested).
+- [x] Static TF for camera and laser mounts, with placeholder values.
+- [x] TF2 transform of the polygon into `base_link` at the image timestamp.
+- [x] Laser modelled as `laser_link` origin + Z axis.
+- [x] Ray vs. polygon intersection with margin (`obstruction_geometry.py`, unit tested).
+- [x] Gating on `TRACKING`, debounce, and the `/sat_tracker/obstruct_target` call.
+- [x] RViz output: obstacle point cloud, polygon outline, beam and hit markers.
+- [x] Launch file and parameter file.
 
-Select:
+### Remaining work
 
-```text
-/sky_vision/debug_image
-```
+- [ ] First run on the lab machine: build, launch, fix anything the unit tests could not cover (the ROS nodes have only been syntax-checked).
+- [ ] Tune the placeholders (section 5): depth scale, camera mount, laser mount.
+- [ ] Hardware tests, in order:
+  1. Arm still, `require_tracking:=false`: hold the cardboard in the beam → `/sky_vision/obstruction` reports a hit and the RViz beam turns red.
+  2. Full system with `dry_run_io:=true`: block the beam while tracking → state goes `TRACKING → SLEWING → TRACKING` on a new satellite, with no second trigger during the slew.
+  3. False positives: cardboard in view but away from the beam → no trigger.
+- [ ] Evaluate detection accuracy, false positives, and response time.
+- [ ] Optional: predictive switching (check the beam's predicted path a few seconds ahead). This needs a `base_link → enu` TF (the 59° `base_yaw_offset_deg` from `sat_tracker`) and the predicted directions published by `sat_tracker`.
 
-Inspect depth-based obstacle estimates:
+## 8. Design Considerations
 
-```bash
-ros2 topic echo /sky_vision/obstacle_center
-ros2 topic echo /sky_vision/obstacle_3d
-```
-
-Inspect camera publishing frequency:
-
-```bash
-ros2 topic hz /camera/camera/aligned_depth_to_color/image_raw
-```
-
-## 6. Current Development Status
-
-
-### Remaining Work
-
-- [ ] Transform obstacle coordinates from `camera_color_optical_frame` into `base_link` using TF2.
-- [ ] Visualize estimated obstacle positions in RViz.
-- [ ] Calibrate the camera-to-laser transform once the laser is mounted.
-- [ ] Implement a 3D laser-ray versus obstacle bounding-box intersection test.
-- [ ] Publish a reliable obstruction status.
-- [ ] Connect confirmed obstruction events to the existing `/sat_tracker/obstruct_target` service.
-- [ ] Test target switching and robot movement on physical hardware.
-- [ ] Evaluate detection accuracy, false positives, and obstruction response reliability.
-
-## 7. Design Considerations
-
-- The vision system does not need to build a full 3D environment map or perform SLAM.
-- Obstacle localization and a simplified 3D ray-intersection test are sufficient for the project's line-of-sight obstruction task.
-- The camera and laser are expected to point in approximately the same direction, but their origins may differ. A calibrated camera-to-laser transform is therefore necessary for accurate obstruction checks.
-- The camera moves with the robot wrist, so TF2 should be used to obtain the camera's current pose relative to `base_link`.
-- The existing satellite selection logic remains inside `sat_tracker`. The vision package should only report confirmed obstruction events, not implement its own satellite selection algorithm.
-- A virtual laser ray can be used during development before the physical laser is mounted, but final hardware validation should use the calibrated physical laser geometry.
-
-## 8. Next Milestone
-
-The immediate next milestone is to establish reliable obstacle localization:
-
-**RGB detection → aligned depth extraction → 3D obstacle estimate → TF2 transformation.**
-
-Once the obstacle's position and approximate dimensions are validated in `base_link`, the system can implement geometric line-of-sight obstruction checking and integrate with the satellite tracking controller.
+- No full 3D map or SLAM is needed: one flat polygon and one ray are enough for a line-of-sight check.
+- Depth is needed because the laser and camera have different origins. The same 2D outline can be in or out of the beam depending on how far away the cardboard is (parallax ≈ `fx · offset / distance` pixels).
+- The camera moves with the wrist, so all transforms come from TF at the image's timestamp.
+- Satellite selection stays inside `sat_tracker`. The vision package only reports confirmed obstructions.
+- The polygon representation assumes flat obstacles. For bent or bulky obstacles, the plane fit falls back to a flat polygon at the median depth, which is still a reasonable approximation for thin cutouts.

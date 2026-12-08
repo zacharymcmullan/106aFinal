@@ -1,0 +1,89 @@
+# sat_vision parameters.
+# Values marked PLACEHOLDER must be measured/tuned on the real robot (see README section 5).
+# After editing, rebuild (colcon build --packages-select sat_vision) or use --symlink-install.
+
+static_tf_node:
+  ros__parameters:
+    # tool0 = UR flange frame, +Z straight out of the flange (same axes as wrist_3_link).
+    parent_frame: "tool0"
+
+    # --- Camera mount: tool0 -> camera_link -------------------------------------------
+    # camera_link is the RealSense body frame (+X out of the lens, +Y left, +Z up); its origin
+    # is the depth module (left IR imager), NOT the RGB lens. realsense2_camera publishes
+    # camera_link -> camera_color_optical_frame itself, so do not publish the optical frame here.
+    camera_frame: "camera_link"
+    # PLACEHOLDER: camera_link origin in tool0, meters. Carried over from the earlier
+    # wrist_3_link guess. Measure it.
+    camera_xyz_m: [-0.025, 0.13, 0.0]
+    # PLACEHOLDER corrections on top of "camera faces the same way as the flange":
+    #   roll  = spin of the image about the view axis (fix this first; likely a multiple of 90)
+    #   pitch = view tilted up/down, yaw = view turned left/right (should be a few degrees at most)
+    camera_roll_deg: 0.0
+    camera_pitch_deg: 0.0
+    camera_yaw_deg: 0.0
+
+    # --- Laser mount: tool0 -> laser_link ---------------------------------------------
+    # The beam leaves laser_link's origin along its +Z axis. Zero offsets = beam is exactly
+    # tool0 +Z, which is what sat_tracker's IK aims at the satellite.
+    publish_laser_frame: true
+    laser_frame: "laser_link"
+    # PLACEHOLDER: laser exit point in tool0, meters.
+    laser_xyz_m: [0.0, 0.0, 0.0]
+    # PLACEHOLDER: small beam misalignment (pitch/yaw tilt the beam off tool0 +Z; roll is unused).
+    laser_roll_deg: 0.0
+    laser_pitch_deg: 0.0
+    laser_yaw_deg: 0.0
+
+cloud_detector_node:
+  ros__parameters:
+    image_topic: "/camera/camera/color/image_raw"
+    publish_debug: true
+    debug_rate_hz: 5.0
+    # Black paper (matches DetectorParams defaults). Tune live with: ros2 param set ...
+    h_min: 0
+    h_max: 179
+    s_min: 0
+    s_max: 255
+    v_min: 0
+    v_max: 90
+    min_area_frac: 0.01
+    process_width: 320
+    blur_ksize: 5
+    morph_ksize: 5
+    poly_epsilon_frac: 0.02
+
+depth_processor_node:
+  ros__parameters:
+    depth_topic: "/camera/camera/aligned_depth_to_color/image_raw"
+    camera_info_topic: "/camera/camera/aligned_depth_to_color/camera_info"
+    # PLACEHOLDER: meters per raw 16UC1 unit. Verify against a target at a measured distance.
+    depth_scale_m: 0.001
+    max_sync_dt_s: 0.10
+    min_valid_pixels: 20
+    # Above this RMS distance from the fitted plane, the obstacle is treated as flat at its
+    # median depth instead (bent cardboard, noisy depth).
+    max_plane_rms_m: 0.05
+    publish_points: true
+    points_stride: 4
+
+obstruction_checker_node:
+  ros__parameters:
+    target_frame: "base_link"
+    laser_frame: "laser_link"
+    obstruct_service: "/sat_tracker/obstruct_target"
+    check_rate_hz: 20.0
+    # Count a beam passing within this distance of the cardboard's edge as blocked.
+    hit_margin_m: 0.02
+    max_range_m: 10.0
+    # Consecutive hits needed before requesting a switch (about 0.1 s at 30 fps).
+    hits_to_confirm: 3
+    # Hits further apart than this (image time) do not count as consecutive.
+    max_hit_gap_s: 0.5
+    # Give up on an obstacle whose TF has not arrived after this long.
+    max_obstacle_age_s: 1.0
+    # Minimum time between switch requests (sat_tracker also has its own 2.5 s cooldown).
+    trigger_holdoff_s: 3.0
+    # Only act while the laser is on and steady. Set false to test without sat_tracker.
+    require_tracking: true
+    publish_markers: true
+    beam_marker_length_m: 3.0
