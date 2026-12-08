@@ -18,12 +18,21 @@ import numpy as np
 class DetectorParams:
     # OpenCV HSV ranges: H 0-179, S 0-255, V 0-255. Default is saturated blue.
     # If h_min > h_max the hue range wraps around 0 (useful for red).
+    '''
     h_min: int = 100
     h_max: int = 130
     s_min: int = 100
     s_max: int = 255
     v_min: int = 60
     v_max: int = 255
+    '''
+    # For detecting black paper
+    h_min: int = 0
+    h_max: int = 179
+    s_min: int = 0
+    s_max: int = 255
+    v_min: int = 0
+    v_max: int = 90
     # Smallest blob (fraction of the processed frame) that counts as a cloud.
     min_area_frac: float = 0.01
     # Frames wider than this are downscaled before processing.
