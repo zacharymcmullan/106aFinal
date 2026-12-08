@@ -60,9 +60,20 @@ depth_processor_node:
     depth_scale_m: 0.001
     max_sync_dt_s: 0.10
     min_valid_pixels: 20
+    # Depth range gate (meters, from the camera). Anything outside is ignored before any other
+    # processing. PLACEHOLDER: set max_depth_m a bit below the ceiling distance (see README).
+    min_depth_m: 0.05
+    max_depth_m: 10.0
     # Above this RMS distance from the fitted plane, the obstacle is treated as flat at its
     # median depth instead (bent cardboard, noisy depth).
     max_plane_rms_m: 0.05
+    # Trace the final polygon from the depth-filtered pixels instead of using the color
+    # polygon directly (fixes outlines that leak onto dark background at another depth).
+    refine_with_depth: true
+    # Hole filling before tracing (pixels). Raise if depth has many dropouts on the card.
+    refine_close_px: 5
+    # Outline simplification tolerance (pixels). Lower = more detailed outline.
+    refine_epsilon_px: 2.0
     publish_points: true
     points_stride: 4
 

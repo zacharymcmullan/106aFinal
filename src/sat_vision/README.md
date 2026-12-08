@@ -142,10 +142,11 @@ The cardboard is flat, so it is modelled as a polygon on a plane:
 
 1. Rasterize the detector's polygon into a pixel mask.
 2. Keep valid depth pixels inside it, then drop outliers far from the median depth (for example, rim pixels that see the ceiling behind the cardboard).
-3. Back-project them with the pinhole model: `X = (u - cx)·Z/fx`, `Y = (v - cy)·Z/fy`.
-4. Fit a plane with SVD.
-5. Cast a camera ray through each polygon vertex and intersect it with the plane. Depth is least reliable on the object's edge, so vertex depths are taken from the plane, not from the depth image.
-6. If the plane fit is poor (`plane_rms_m > max_plane_rms_m`) or the plane is seen edge-on, fall back to a flat polygon at the median depth (`plane_fallback: true`).
+3. **Refine the outline with depth** (`refine_with_depth`, on by default). The color polygon can leak onto background of a similar color (black paper against a dark room). The pixels that survived step 2 can't, because background at another distance was removed. Rasterize those pixels, fill small depth holes (`refine_close_px`), keep the largest connected region, and trace its outline (`refine_epsilon_px`). That outline replaces the color polygon from here on. `polygon_source` in the output says which one was used.
+4. Back-project the pixels with the pinhole model: `X = (u - cx)·Z/fx`, `Y = (v - cy)·Z/fy`.
+5. Fit a plane with SVD.
+6. Cast a camera ray through each polygon vertex and intersect it with the plane. Depth is least reliable on the object's edge, so vertex depths are taken from the plane, not from the depth image.
+7. If the plane fit is poor (`plane_rms_m > max_plane_rms_m`) or the plane is seen edge-on, fall back to a flat polygon at the median depth (`plane_fallback: true`).
 
 Publishes (all in `camera_color_optical_frame`, stamped with the RGB image time):
 

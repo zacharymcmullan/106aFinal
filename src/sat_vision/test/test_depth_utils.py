@@ -5,11 +5,13 @@ import numpy as np
 import pytest
 
 from sat_vision.depth_utils import (
+    convex_hull_2d,
     depth_to_meters,
     estimate_obstacle_3d,
     polygon_mask,
     polygon_to_pixels,
 )
+from sat_vision.obstruction_geometry import points_in_polygon_2d
 
 W, H = 640, 480
 FX = FY = 600.0
@@ -47,7 +49,9 @@ def test_depth_to_meters():
 
 
 def test_flat_card_gives_polygon_at_its_depth():
-    est = estimate_obstacle_3d(_flat_scene(), "16UC1", SQUARE_NORM, FX, FY, CX, CY)
+    # refine_with_depth=False keeps the color polygon's vertex order, so indices can be checked.
+    est = estimate_obstacle_3d(_flat_scene(), "16UC1", SQUARE_NORM, FX, FY, CX, CY,
+                               refine_with_depth=False)
     assert est is not None
     assert not est.plane_fallback
     assert est.median_depth_m == pytest.approx(1.5)
@@ -97,3 +101,68 @@ def test_bumpy_surface_falls_back_to_median_depth():
     assert est is not None and est.plane_fallback
     np.testing.assert_allclose(est.vertices[:, 2], est.median_depth_m)
     json.dumps(est.to_dict())
+
+
+# --------------------------------------------------------------------------- depth refinement
+
+# The card covers u 266..374, v 202..278; the color polygon (SQUARE_NORM) is 10 px bigger on
+# every side and leaks onto 3 m background, like black paper merging with a dark room.
+CARD_BOX = (266, 374, 202, 278)
+
+
+def _assert_outline_matches_card(est, tol_px=1.5):
+    u0, u1, v0, v1 = CARD_BOX
+    px = est.polygon_px
+    assert px[:, 0].min() == pytest.approx(u0, abs=tol_px)
+    assert px[:, 0].max() == pytest.approx(u1, abs=tol_px)
+    assert px[:, 1].min() == pytest.approx(v0, abs=tol_px)
+    assert px[:, 1].max() == pytest.approx(v1, abs=tol_px)
+    # In 3D: card edges at X = (266-320)*1.5/600 = -0.135 and (374-320)*1.5/600 = 0.135.
+    assert est.vertices[:, 0].min() == pytest.approx(-0.135, abs=0.005)
+    assert est.vertices[:, 0].max() == pytest.approx(0.135, abs=0.005)
+
+
+def test_convex_hull_2d():
+    pts = [[0, 0], [2, 0], [2, 2], [0, 2], [1, 1], [1, 0]]
+    hull = convex_hull_2d(pts)
+    assert sorted(map(tuple, hull.tolist())) == [(0, 0), (0, 2), (2, 0), (2, 2)]
+
+
+def test_refined_outline_without_opencv_hugs_card():
+    est = estimate_obstacle_3d(_flat_scene(card_box=CARD_BOX), "16UC1", SQUARE_NORM,
+                               FX, FY, CX, CY, use_opencv=False)
+    assert est is not None and est.polygon_from_depth
+    assert est.to_dict()["polygon_source"] == "depth"
+    _assert_outline_matches_card(est)
+
+
+def test_refine_disabled_keeps_color_polygon():
+    est = estimate_obstacle_3d(_flat_scene(card_box=CARD_BOX), "16UC1", SQUARE_NORM,
+                               FX, FY, CX, CY, refine_with_depth=False)
+    assert not est.polygon_from_depth
+    np.testing.assert_allclose(est.polygon_px, polygon_to_pixels(SQUARE_NORM, W, H))
+
+
+def test_refined_outline_with_opencv_hugs_card():
+    pytest.importorskip("cv2")
+    est = estimate_obstacle_3d(_flat_scene(card_box=CARD_BOX), "16UC1", SQUARE_NORM,
+                               FX, FY, CX, CY)
+    assert est is not None and est.polygon_from_depth
+    _assert_outline_matches_card(est)
+
+
+def test_refined_outline_with_opencv_keeps_concave_shape_and_drops_specks():
+    pytest.importorskip("cv2")
+    scene = np.full((H, W), 3000, dtype=np.uint16)
+    # L-shaped card: full-width bottom bar plus a left column; the top-right notch is ceiling.
+    scene[240:289, 256:385] = 1500
+    scene[192:240, 256:300] = 1500
+    # A separate speck at the card's depth, inside the color polygon but not touching the card.
+    scene[195:200, 370:375] = 1500
+    est = estimate_obstacle_3d(scene, "16UC1", SQUARE_NORM, FX, FY, CX, CY)
+    assert est is not None and est.polygon_from_depth
+    inside = points_in_polygon_2d([[340, 215], [280, 215], [340, 265]], est.polygon_px)
+    assert inside.tolist() == [False, True, True]   # notch excluded, both arms included
+    # The speck's pixels were dropped from the point cloud as well.
+    assert not np.any((est.points[:, 1] < (200 - CY) * 1.5 / FY) &
+                      (est.points[:, 0] > (365 - CX) * 1.5 / FX))

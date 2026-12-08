@@ -1,11 +1,14 @@
 """Turn a 2D cloud detection plus an aligned depth image into a 3D obstacle polygon.
 
-No ROS or OpenCV imports, so this can be unit-tested with plain pytest.
+No ROS imports, so this can be unit-tested with plain pytest. OpenCV is optional: it is
+used to trace the depth-refined outline when available (it is on the robot).
 
 Pipeline (all in the camera's color optical frame: +Z forward, +X right, +Y down):
   1. Rasterize the detector's normalized polygon into a pixel mask.
   2. Collect valid depth pixels inside the mask and drop outliers far from the median
      (edge pixels that see the ceiling behind the cardboard, for example).
+  2b. Refine the outline: trace the region formed by the surviving pixels and use it in
+     place of the color polygon, which can leak onto similarly colored background.
   3. Back-project those pixels into 3D points with the pinhole model.
   4. Fit a plane to the points (the cardboard is flat).
   5. Cast a camera ray through each polygon vertex and intersect it with that plane.
@@ -83,6 +86,7 @@ class ObstacleEstimate:
     plane_fallback: bool          # True if the fit was rejected and a flat Z = median was used
     vertices: np.ndarray          # (N, 3) polygon vertices on the plane
     polygon_px: np.ndarray        # (N, 2) polygon in depth-image pixels
+    polygon_from_depth: bool = False  # True if polygon_px was traced from depth-filtered pixels
 
     def to_dict(self) -> dict:
         """JSON-friendly summary (without the raw point cloud)."""
@@ -103,7 +107,89 @@ class ObstacleEstimate:
             "plane_fallback": bool(self.plane_fallback),
             "vertices_xyz_m": [r(v) for v in self.vertices],
             "polygon_px": [[round(float(x), 2), round(float(y), 2)] for x, y in self.polygon_px],
+            "polygon_source": "depth" if self.polygon_from_depth else "color",
         }
+
+
+def convex_hull_2d(points: np.ndarray) -> np.ndarray:
+    """Convex hull of 2D points (Andrew's monotone chain), counter-clockwise, no repeat."""
+    pts = np.unique(np.asarray(points, dtype=float).reshape(-1, 2), axis=0)
+    if len(pts) < 3:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in pts[::-1]:
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return np.array(lower[:-1] + upper[:-1])
+
+
+def outline_from_depth_pixels(
+    u: np.ndarray,
+    v: np.ndarray,
+    height: int,
+    width: int,
+    close_px: int = 5,
+    epsilon_px: float = 2.0,
+    use_opencv: bool = True,
+):
+    """Trace the outline of the pixels that passed the depth filter.
+
+    The detector's color polygon can leak onto dark background; the depth-filtered pixels
+    cannot, because background at a different distance was removed. This rebuilds the
+    polygon from those pixels:
+      1. Rasterize the kept (u, v) pixels into a mask.
+      2. Morphological close (close_px) to fill small holes where depth was invalid.
+      3. Keep the largest connected region (drops stray specks at a similar depth).
+      4. Trace its outer contour and simplify it to within epsilon_px pixels.
+
+    Returns (polygon_px (N, 2), keep (len(u),) bool: which input pixels are in that region),
+    or None if no usable outline was found. Without OpenCV, falls back to the convex hull of
+    all pixels (loses concave notches, keeps every pixel).
+    """
+    if len(u) < 3:
+        return None
+    cv2 = None
+    if use_opencv:
+        try:
+            import cv2  # noqa: F811  (optional dependency, present on the robot)
+        except ImportError:
+            cv2 = None
+    if cv2 is None:
+        hull = convex_hull_2d(np.column_stack((u, v)))
+        if len(hull) < 3:
+            return None
+        return hull, np.ones(len(u), dtype=bool)
+
+    mask = np.zeros((height, width), dtype=np.uint8)
+    mask[v, u] = 255
+    k = max(1, int(close_px))
+    if k > 1:
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+
+    n_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    if n_labels < 2:
+        return None
+    best = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    region = (labels == best).astype(np.uint8) * 255
+
+    contours, _ = cv2.findContours(region, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not contours:
+        return None
+    contour = max(contours, key=cv2.contourArea)
+    poly = cv2.approxPolyDP(contour, float(epsilon_px), True).reshape(-1, 2).astype(float)
+    if len(poly) < 3:
+        return None
+    return poly, labels[v, u] == best
 
 
 def estimate_obstacle_3d(
@@ -122,13 +208,20 @@ def estimate_obstacle_3d(
     outlier_tol_frac: float = 0.08,
     max_plane_fit_points: int = 5000,
     max_plane_rms_m: float = 0.05,
+    refine_with_depth: bool = True,
+    refine_close_px: int = 5,
+    refine_epsilon_px: float = 2.0,
+    use_opencv: bool = True,
 ) -> Optional[ObstacleEstimate]:
     """Estimate the detected cloud as a 3D polygon. Returns None if depth is insufficient.
 
-    polygon_norm: the detector's polygon, normalized to [0, 1] image coordinates.
+    polygon_norm: the detector's polygon, normalized to [0, 1] image coordinates. It decides
+        where to look for depth.
     fx, fy, cx, cy: intrinsics of the *aligned* depth image (same as the color camera).
     Outliers are pixels farther than max(outlier_tol_m, outlier_tol_frac * median) from the
     median depth.
+    refine_with_depth: replace the color polygon with the outline of the depth-filtered
+        pixels (see outline_from_depth_pixels). Falls back to the color polygon if that fails.
     """
     if len(polygon_norm) < 3:
         return None
@@ -153,6 +246,17 @@ def estimate_obstacle_3d(
     if len(z) < min_valid_pixels:
         return None
 
+    refined = False
+    if refine_with_depth:
+        outline = outline_from_depth_pixels(
+            u, v, height, width, close_px=refine_close_px, epsilon_px=refine_epsilon_px,
+            use_opencv=use_opencv,
+        )
+        if outline is not None and np.count_nonzero(outline[1]) >= min_valid_pixels:
+            poly_px, in_region = outline
+            u, v, z = u[in_region], v[in_region], z[in_region]
+            refined = True
+
     points = np.column_stack(((u - cx) * z / fx, (v - cy) * z / fy, z))
     median_z = float(np.median(z))
 
@@ -171,8 +275,11 @@ def estimate_obstacle_3d(
     except ValueError:
         pass
     if plane_normal is not None and plane_rms <= max_plane_rms_m:
+        # Generous bound: only rejects planes seen nearly edge-on (vertices flung far away).
+        # Kept separate from the max_depth_m pixel gate, which may be set tight.
         vertices = deproject_pixels_to_plane(
-            poly_px, fx, fy, cx, cy, plane_point, plane_normal, max_range_m=max_depth_m
+            poly_px, fx, fy, cx, cy, plane_point, plane_normal,
+            max_range_m=2.0 * median_z + 1.0,
         )
 
     fallback = vertices is None
@@ -193,4 +300,5 @@ def estimate_obstacle_3d(
         plane_fallback=fallback,
         vertices=vertices,
         polygon_px=poly_px,
+        polygon_from_depth=refined,
     )

@@ -54,6 +54,14 @@ class DepthProcessorNode(Node):
         self.declare_parameter("max_sync_dt_s", 0.10)
         self.declare_parameter("min_valid_pixels", 20)
         self.declare_parameter("max_plane_rms_m", 0.05)
+        # Depth range gate: pixels outside [min_depth_m, max_depth_m] are ignored entirely.
+        # Set max_depth_m below the ceiling distance so the ceiling can never be the obstacle.
+        self.declare_parameter("min_depth_m", 0.05)
+        self.declare_parameter("max_depth_m", 10.0)
+        # Replace the color polygon with the outline of the depth-filtered pixels.
+        self.declare_parameter("refine_with_depth", True)
+        self.declare_parameter("refine_close_px", 5)
+        self.declare_parameter("refine_epsilon_px", 2.0)
         self.declare_parameter("publish_points", True)
         self.declare_parameter("points_stride", 4)
         # Fallback intrinsics, used only until the first CameraInfo arrives.
@@ -145,6 +153,11 @@ class DepthProcessorNode(Node):
                 depth_scale_m=float(self.get_parameter("depth_scale_m").value),
                 min_valid_pixels=int(self.get_parameter("min_valid_pixels").value),
                 max_plane_rms_m=float(self.get_parameter("max_plane_rms_m").value),
+                min_depth_m=float(self.get_parameter("min_depth_m").value),
+                max_depth_m=float(self.get_parameter("max_depth_m").value),
+                refine_with_depth=bool(self.get_parameter("refine_with_depth").value),
+                refine_close_px=int(self.get_parameter("refine_close_px").value),
+                refine_epsilon_px=float(self.get_parameter("refine_epsilon_px").value),
             )
             if estimate is None:
                 self.get_logger().warning(
