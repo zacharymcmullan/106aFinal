@@ -3,6 +3,8 @@ ros2 launch realsense2_camera rs_launch.py pointcloud.enable:=true rgb_camera.co
 
 ros2 launch sat_tracker sat_tracker.launch.py   start_ur_driver:=false enable_vision:=true   start_camera:=false require_tracking:=false   dry_run_io:=true offline_only:=true
 
+ros2 service call /io_and_status_controller/set_speed_slider   ur_msgs/srv/SetSpeedSliderFraction "{speed_slider_fraction: 0.3}
+
 
 
 I am building a ROS 2 Python (`rclpy`) project for an indoor, fixed Universal Robots **UR7e** arm with a flange-mounted laser pointer. The goal is to point the laser at a ceiling and wall within a fixed angular workspace to continuously track live satellites for a 10-minute demo, with on-demand failover to a secondary satellite when the current target is obstructed.
@@ -12,7 +14,7 @@ I am building a ROS 2 Python (`rclpy`) project for an indoor, fixed Universal Ro
 - **Robot Driver:** Official `ur_robot_driver` (`ur_type:=ur7e`), testing first with `use_mock_hardware:=true` + RViz (or URSim) before running on the physical arm.
 - **Precision vs. Reliability:** Exact arc-second precision is not required. Prioritize smooth motion, zero demo-day Wi-Fi dependence, clean workspace safety clamping, and reliable switching between targets.
 
-### Satellite Data Strategy (Offline-First)
+### Satellite Data Strategy (Offline-First)ros2 launch sat_tracker sat_tracker.launch.py   start_ur_driver:=false enable_vision:=true   start_camera:=false require_tracking:=false   dry_run_io:=true offline_only:=true
 - Download **CelesTrak OMM CSV** data (`https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=csv`) and cache it locally under an explicit filename (e.g., `starlink.csv`, not `gp.php`). Only re-download if the cache is older than a configurable TTL (default 12 hours), and fall back to stale cache if offline.
 - Parse with `csv.DictReader` and propagate locally in Python using `skyfield` (`EarthSatellite.from_omm`). Do **not** use legacy 2-line TLE format or live position REST APIs.
 
