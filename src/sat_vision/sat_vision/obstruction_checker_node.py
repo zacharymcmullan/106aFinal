@@ -101,8 +101,11 @@ class ObstructionCheckerNode(Node):
     def _on_obstacle(self, msg: String) -> None:
         try:
             data = json.loads(msg.data)
+            # Same clock type as the node clock (ROS_TIME), or comparing it to now() raises.
+            # rclpy's Time() defaults to SYSTEM_TIME.
             stamp = Time(seconds=int(data["stamp"]["sec"]),
-                         nanoseconds=int(data["stamp"]["nanosec"]))
+                         nanoseconds=int(data["stamp"]["nanosec"]),
+                         clock_type=self.get_clock().clock_type)
             obstacle = PolygonObstacle(
                 vertices=np.asarray(data["vertices_xyz_m"], dtype=float),
                 normal=np.asarray(data["plane_normal"], dtype=float),
