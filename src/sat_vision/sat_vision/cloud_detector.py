@@ -40,6 +40,7 @@ class DetectorParams:
     blur_ksize: int = 5
     morph_ksize: int = 5
     poly_epsilon_frac: float = 0.02
+    max_candidates: int = 5
 
 
 @dataclass
@@ -50,6 +51,7 @@ class Detection:
     area_frac: float = 0.0
     bbox: Tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # x, y, w, h
     polygon: List[Tuple[float, float]] = field(default_factory=list)
+    candidates: List[List[Tuple[float, float]]] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -59,6 +61,10 @@ class Detection:
             "area_frac": round(self.area_frac, 5),
             "bbox": [round(v, 4) for v in self.bbox],
             "polygon": [[round(x, 4), round(y, 4)] for x, y in self.polygon],
+            "candidates": [
+                [[round(x, 4), round(y, 4)] for x, y in poly]
+                for poly in self.candidates
+            ],
         }
 
 
@@ -124,11 +130,24 @@ def detect(rgb: np.ndarray,
     if not contours:
         return Detection(), mask
 
-    c = max(contours, key=cv2.contourArea)
-    area_frac = cv2.contourArea(c) / float(w * h)
-    if area_frac < p.min_area_frac:
-        return Detection(area_frac=area_frac), mask
+    frame_area = float(w * h)
+    sorted_contours = sorted(contours, key=cv2.contourArea, reverse=True)
+    largest_area_frac = cv2.contourArea(sorted_contours[0]) / frame_area
+    if largest_area_frac < p.min_area_frac:
+        return Detection(area_frac=largest_area_frac), mask
 
+    qualifying = [
+        cnt for cnt in sorted_contours
+        if (cv2.contourArea(cnt) / frame_area) >= p.min_area_frac
+    ][:max(1, int(p.max_candidates))]
+
+    candidates: List[List[Tuple[float, float]]] = []
+    for cnt in qualifying:
+        eps = p.poly_epsilon_frac * cv2.arcLength(cnt, True)
+        approx = cv2.approxPolyDP(cnt, eps, True).reshape(-1, 2)
+        candidates.append([(float(px) / w, float(py) / h) for px, py in approx])
+
+    c = qualifying[0]
     m = cv2.moments(c)
     x, y, bw, bh = cv2.boundingRect(c)
     if m["m00"] > 0:
@@ -136,16 +155,14 @@ def detect(rgb: np.ndarray,
     else:
         cx, cy = x + bw / 2.0, y + bh / 2.0
 
-    eps = p.poly_epsilon_frac * cv2.arcLength(c, True)
-    poly = cv2.approxPolyDP(c, eps, True).reshape(-1, 2)
-
     det = Detection(
         detected=True,
         cx=cx / w,
         cy=cy / h,
-        area_frac=area_frac,
+        area_frac=largest_area_frac,
         bbox=(x / w, y / h, bw / w, bh / h),
-        polygon=[(float(px) / w, float(py) / h) for px, py in poly],
+        polygon=candidates[0],
+        candidates=candidates,
     )
     return det, mask
 
@@ -156,6 +173,10 @@ def draw_debug(rgb: np.ndarray, det: Detection) -> np.ndarray:
     h, w = out.shape[:2]
     thick = max(2, w // 300)
     if det.detected:
+        for alt in det.candidates[1:]:
+            alt_pts = np.array([[x * w, y * h] for x, y in alt], dtype=np.int32)
+            if len(alt_pts) >= 2:
+                cv2.polylines(out, [alt_pts], True, (255, 255, 0), max(1, thick // 2))
         pts = np.array([[x * w, y * h] for x, y in det.polygon], dtype=np.int32)
         if len(pts) >= 2:
             cv2.polylines(out, [pts], True, (0, 255, 0), thick)

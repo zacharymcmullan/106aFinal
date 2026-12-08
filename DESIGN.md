@@ -118,7 +118,9 @@ Early testing showed micro-stuttering during both `TRACKING` and `SLEWING`. Thre
 ```bash
 # 1. Run pure-Python unit tests (13/13 tests)
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -v
-
+e
+ros2 topic echo /sat_tracker/status --full-length
+ros2 service call /sat_tracker/obstruct_t
 # 2. Build & source after any config or code edit
 colcon build --packages-select sat_tracker
 source install/setup.bash
@@ -134,9 +136,7 @@ ros2 launch sat_tracker sat_tracker.launch.py \
   start_ur_driver:=false dry_run_io:=true offline_only:=true
 
 # 5. Monitor state, status, & trigger obstruction failover (separate terminal)
-ros2 topic echo /pointing_controller/state
-ros2 topic echo /sat_tracker/status --full-length
-ros2 service call /sat_tracker/obstruct_target std_srvs/srv/Trigger {}
+ros2 topic echo /pointing_controller/statarget std_srvs/srv/Trigger {}
 ```
 
 *(Future work: mount a camera on the arm to call `/sat_tracker/obstruct_target` automatically when the beam is blocked, and switch `dry_run_io:=false` once the physical laser relay is wired.)*

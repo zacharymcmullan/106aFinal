@@ -1,3 +1,10 @@
+ZAC LAUNCH:
+ros2 launch realsense2_camera rs_launch.py pointcloud.enable:=true rgb_camera.color_profile:=640x480x30 align_depth.enable:=true
+
+ros2 launch sat_tracker sat_tracker.launch.py   start_ur_driver:=false enable_vision:=true   start_camera:=false require_tracking:=false   dry_run_io:=true offline_only:=true
+
+
+
 I am building a ROS 2 Python (`rclpy`) project for an indoor, fixed Universal Robots **UR7e** arm with a flange-mounted laser pointer. The goal is to point the laser at a ceiling and wall within a fixed angular workspace to continuously track live satellites for a 10-minute demo, with on-demand failover to a secondary satellite when the current target is obstructed.
 
 ### Environment & Priorities

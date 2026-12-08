@@ -45,8 +45,9 @@ cloud_detector_node:
     s_min: 0
     s_max: 255
     v_min: 0
-    v_max: 90
+    v_max: 50
     min_area_frac: 0.01
+    max_candidates: 3
     process_width: 320
     blur_ksize: 5
     morph_ksize: 5
@@ -61,9 +62,9 @@ depth_processor_node:
     max_sync_dt_s: 0.10
     min_valid_pixels: 20
     # Depth range gate (meters, from the camera). Anything outside is ignored before any other
-    # processing. PLACEHOLDER: set max_depth_m a bit below the ceiling distance (see README).
-    min_depth_m: 0.05
-    max_depth_m: 10.0
+    # processing. Keeps close gripper hardware (>0.25 m) and the ceiling (<1.8 m) out of bounds.
+    min_depth_m: 0.2
+    max_depth_m: 1.2
     # Above this RMS distance from the fitted plane, the obstacle is treated as flat at its
     # median depth instead (bent cardboard, noisy depth).
     max_plane_rms_m: 0.05
@@ -85,9 +86,9 @@ obstruction_checker_node:
     check_rate_hz: 20.0
     # Count a beam passing within this distance of the cardboard's edge as blocked.
     hit_margin_m: 0.02
-    max_range_m: 10.0
-    # Consecutive hits needed before requesting a switch (about 0.1 s at 30 fps).
-    hits_to_confirm: 3
+    max_range_m: 2.0
+    # Consecutive hits needed before requesting a switch (1 = trigger immediately on first hit).
+    hits_to_confirm: 1
     # Hits further apart than this (image time) do not count as consecutive.
     max_hit_gap_s: 0.5
     # Give up on an obstacle whose TF has not arrived after this long.

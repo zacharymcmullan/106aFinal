@@ -57,7 +57,7 @@ class ObstructionCheckerNode(Node):
         self.declare_parameter("check_rate_hz", 20.0)
         self.declare_parameter("hit_margin_m", 0.02)
         self.declare_parameter("max_range_m", 10.0)
-        self.declare_parameter("hits_to_confirm", 3)
+        self.declare_parameter("hits_to_confirm", 1)
         self.declare_parameter("max_hit_gap_s", 0.5)
         self.declare_parameter("max_obstacle_age_s", 1.0)
         self.declare_parameter("trigger_holdoff_s", 3.0)
@@ -136,6 +136,12 @@ class ObstructionCheckerNode(Node):
                 f"Cannot look up {target} -> {laser}: {exc}", throttle_duration_sec=5.0)
 
         if self.pending is None:
+            if (
+                self.last_hit_stamp_s is not None
+                and (now.nanoseconds * 1e-9 - self.last_hit_stamp_s)
+                > float(self.get_parameter("max_hit_gap_s").value)
+            ):
+                self._reset_hits()
             self._publish("no_obstacle", now, T_laser_latest)
             return
 

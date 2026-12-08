@@ -45,7 +45,7 @@ class CloudDetectorNode(Node):
         self.declare_parameter("publish_debug", True)
         self.declare_parameter("debug_rate_hz", 5.0)
         for name in ("h_min", "h_max", "s_min", "s_max", "v_min", "v_max",
-                     "process_width", "blur_ksize", "morph_ksize"):
+                     "process_width", "blur_ksize", "morph_ksize", "max_candidates"):
             self.declare_parameter(name, int(getattr(_DEFAULTS, name)))
         for name in ("min_area_frac", "poly_epsilon_frac"):
             self.declare_parameter(name, float(getattr(_DEFAULTS, name)))
@@ -73,6 +73,7 @@ class CloudDetectorNode(Node):
             blur_ksize=int(g("blur_ksize")),
             morph_ksize=int(g("morph_ksize")),
             poly_epsilon_frac=float(g("poly_epsilon_frac")),
+            max_candidates=int(g("max_candidates")),
         )
 
     def _on_image(self, msg: Image) -> None:

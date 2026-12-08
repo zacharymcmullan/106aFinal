@@ -20,7 +20,6 @@ from collections import deque
 import numpy as np
 import rclpy
 from builtin_interfaces.msg import Time as TimeMsg
-from cv_bridge import CvBridge
 from geometry_msgs.msg import Point, PointStamped
 from rclpy.duration import Duration
 from rclpy.node import Node
@@ -31,6 +30,22 @@ from std_msgs.msg import Header, String
 from visualization_msgs.msg import Marker
 
 from .depth_utils import estimate_obstacle_3d
+
+
+def depth_msg_to_array(msg: Image) -> np.ndarray:
+    """Decode a 16UC1 or 32FC1 Image message to a 2D NumPy array without cv_bridge."""
+    if msg.encoding == "16UC1":
+        dtype = np.dtype("<u2" if not msg.is_bigendian else ">u2")
+        elem_bytes = 2
+    elif msg.encoding == "32FC1":
+        dtype = np.dtype("<f4" if not msg.is_bigendian else ">f4")
+        elem_bytes = 4
+    else:
+        raise ValueError(f"Unsupported depth encoding: {msg.encoding}")
+
+    row_elems = msg.step // elem_bytes
+    arr = np.frombuffer(msg.data, dtype=dtype).reshape(msg.height, row_elems)
+    return np.ascontiguousarray(arr[:, : msg.width])
 
 
 def seconds_to_stamp(seconds: float) -> TimeMsg:
@@ -71,7 +86,6 @@ class DepthProcessorNode(Node):
         self.declare_parameter("fallback_cx", 313.842224)
         self.declare_parameter("fallback_cy", 243.751633)
 
-        self.bridge = CvBridge()
         self.intrinsics = None  # (fx, fy, cx, cy) from CameraInfo
         self.depth_frames = deque(maxlen=15)  # recent depth frames for timestamp matching
 
@@ -113,7 +127,7 @@ class DepthProcessorNode(Node):
 
     def depth_callback(self, msg: Image) -> None:
         try:
-            depth = self.bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
+            depth = depth_msg_to_array(msg)
         except Exception as exc:  # noqa: BLE001
             self.get_logger().error(f"Depth conversion failed: {exc}")
             return
@@ -145,20 +159,27 @@ class DepthProcessorNode(Node):
                 return
 
             fx, fy, cx, cy = self._current_intrinsics()
-            estimate = estimate_obstacle_3d(
-                frame["depth"],
-                frame["encoding"],
-                detection.get("polygon", []),
-                fx, fy, cx, cy,
-                depth_scale_m=float(self.get_parameter("depth_scale_m").value),
-                min_valid_pixels=int(self.get_parameter("min_valid_pixels").value),
-                max_plane_rms_m=float(self.get_parameter("max_plane_rms_m").value),
-                min_depth_m=float(self.get_parameter("min_depth_m").value),
-                max_depth_m=float(self.get_parameter("max_depth_m").value),
-                refine_with_depth=bool(self.get_parameter("refine_with_depth").value),
-                refine_close_px=int(self.get_parameter("refine_close_px").value),
-                refine_epsilon_px=float(self.get_parameter("refine_epsilon_px").value),
-            )
+            candidate_polys = detection.get("candidates") or [detection.get("polygon", [])]
+            estimate = None
+            for poly in candidate_polys:
+                est = estimate_obstacle_3d(
+                    frame["depth"],
+                    frame["encoding"],
+                    poly,
+                    fx, fy, cx, cy,
+                    depth_scale_m=float(self.get_parameter("depth_scale_m").value),
+                    min_valid_pixels=int(self.get_parameter("min_valid_pixels").value),
+                    max_plane_rms_m=float(self.get_parameter("max_plane_rms_m").value),
+                    min_depth_m=float(self.get_parameter("min_depth_m").value),
+                    max_depth_m=float(self.get_parameter("max_depth_m").value),
+                    refine_with_depth=bool(self.get_parameter("refine_with_depth").value),
+                    refine_close_px=int(self.get_parameter("refine_close_px").value),
+                    refine_epsilon_px=float(self.get_parameter("refine_epsilon_px").value),
+                )
+                if est is not None and (
+                    estimate is None or est.median_depth_m < estimate.median_depth_m
+                ):
+                    estimate = est
             if estimate is None:
                 self.get_logger().warning(
                     "Detection received, but insufficient valid depth "
