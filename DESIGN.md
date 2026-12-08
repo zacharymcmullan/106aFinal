@@ -38,9 +38,9 @@ target_vector          status
 └──────┬───────────────┬───────┘
        │               │
        ▼               ▼
-/scaled_joint_     /io_and_status_controller/set_io
-trajectory_        (Laser ON only while TRACKING)
-controller/
+/scaled_joint_     Robotiq socket (port 63352) / SetIO
+trajectory_        (Gripper squeezes only in TRACKING;
+controller/         slightly opens otherwise)
 joint_trajectory
 ```
 
@@ -54,17 +54,19 @@ joint_trajectory
 └── src/sat_tracker/
     ├── package.xml / setup.py        # ROS 2 package definition
     ├── config/
-    │   └── tracker_params.yaml       # Lab coordinates, ceiling bounds, & motion tuning
+    │   └── tracker_params.yaml       # Lab coordinates, ceiling bounds, & gripper tuning
     ├── launch/
     │   └── sat_tracker.launch.py     # Starts UR7e driver (optional) + both nodes
     ├── sat_tracker/
     │   ├── satellite_selector.py     # Orbital math, caching, & backup selection
     │   ├── ephemeris_manager_node.py # ROS 2 node publishing satellite direction
     │   ├── kinematics_utils.py       # 2-DOF turret math, safety limits, & state machine
-    │   └── pointing_controller_node.py # ROS 2 node commanding UR7e & laser I/O
+    │   ├── robotiq_gripper.py        # Non-blocking Robotiq port 63352 client + calibrator
+    │   └── pointing_controller_node.py # ROS 2 node commanding UR7e & laser gripper
     └── test/
         ├── test_satellite_selector.py # Tests for orbital math & failover
-        └── test_kinematics_utils.py   # Tests for kinematics, limits, & smooth motion
+        ├── test_kinematics_utils.py   # Tests for kinematics, limits, & smooth motion
+        └── test_robotiq_gripper.py    # Tests for Robotiq socket command formatting
 ```
 
 ---
@@ -116,27 +118,30 @@ Early testing showed micro-stuttering during both `TRACKING` and `SLEWING`. Thre
 ## 5. Key Commands to Run
 
 ```bash
-# 1. Run pure-Python unit tests (13/13 tests)
+# 1. Run pure-Python unit tests (19/19 tests)
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -v
 
 # 2. Build & source after any config or code edit
 colcon build --packages-select sat_tracker
 source install/setup.bash
 
-# 3. Offline simulation in RViz2 (10x fast-forward, no real robot)
+# 3. Calibrate Robotiq gripper release/press positions (after `ur7e_utils enable comms`)
+ros2 run sat_tracker calibrate_gripper
+
+# 4. Offline simulation in RViz2 (10x fast-forward, no real robot)
 ros2 launch sat_tracker sat_tracker.launch.py \
   ur_type:=ur7e use_mock_hardware:=true launch_rviz:=true \
   dry_run_io:=true offline_only:=true \
   use_sim_time_offset:=true sim_time_offset_s:=600.0 time_scale:=10.0
 
-# 4. Live run on the physical UR7e (after `ur7e_utils enable comms`)
+# 5. Live run on the physical UR7e (after `ur7e_utils enable comms`)
 ros2 launch sat_tracker sat_tracker.launch.py \
-  start_ur_driver:=false dry_run_io:=true offline_only:=true
+  start_ur_driver:=false dry_run_io:=false offline_only:=true
 
-# 5. Monitor state, status, & trigger obstruction failover (separate terminal)
+# 6. Monitor state, status, & trigger obstruction failover (separate terminal)
 ros2 topic echo /pointing_controller/state
 ros2 topic echo /sat_tracker/status --full-length
 ros2 service call /sat_tracker/obstruct_target std_srvs/srv/Trigger {}
 ```
 
-*(Future work: mount a camera on the arm to call `/sat_tracker/obstruct_target` automatically when the beam is blocked, and switch `dry_run_io:=false` once the physical laser relay is wired.)*
+*(Future work: mount a camera on the arm to call `/sat_tracker/obstruct_target` automatically when the beam is blocked.)*

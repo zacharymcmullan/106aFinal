@@ -72,8 +72,15 @@ pointing_controller_node:
     tracking_replan_interval_s: 2.0
     tracking_horizon_s: 3.0
 
-    # Laser I/O (ur_msgs/srv/SetIO)
+    # Laser actuation ("robotiq_socket" squeezes pointer button; "set_io" uses UR DOUT)
     dry_run_io: true
+    laser_mode: "robotiq_socket"
+    gripper_host: ""            # Empty -> uses EE106_UR_ROBOT_IP env var
+    gripper_port: 63352
+    gripper_release_pos: 100    # Calibrate with `ros2 run sat_tracker calibrate_gripper`
+    gripper_press_pos: 160      # Lightly presses laser button when TRACKING
+    gripper_force: 25           # Gentle grip force (0..255)
+    gripper_speed: 150
     laser_io_fun: 1
     laser_io_pin: 0
 

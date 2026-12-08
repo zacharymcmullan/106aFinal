@@ -23,6 +23,12 @@ from sat_tracker.kinematics_utils import (
     TrajectoryCommand,
     extract_ordered_joints,
 )
+from sat_tracker.robotiq_gripper import (
+    DEFAULT_ROBOTIQ_PORT,
+    RobotiqConfig,
+    RobotiqGripperClient,
+    clamp_u8,
+)
 
 
 def _duration_from_sec(seconds: float) -> Duration:
@@ -63,8 +69,16 @@ class PointingControllerNode(Node):
         self.declare_parameter("tracking_horizon_s", 3.0)
 
         self.declare_parameter("dry_run_io", True)
+        self.declare_parameter("laser_mode", "robotiq_socket")
         self.declare_parameter("laser_io_fun", 1)
         self.declare_parameter("laser_io_pin", 0)
+        self.declare_parameter("gripper_host", "")
+        self.declare_parameter("gripper_port", DEFAULT_ROBOTIQ_PORT)
+        self.declare_parameter("gripper_release_pos", 100)
+        self.declare_parameter("gripper_press_pos", 160)
+        self.declare_parameter("gripper_force", 25)
+        self.declare_parameter("gripper_speed", 150)
+        self.declare_parameter("gripper_timeout_s", 0.5)
 
         self.declare_parameter(
             "trajectory_topic",
@@ -112,8 +126,22 @@ class PointingControllerNode(Node):
         )
 
         self._dry_run_io = bool(self.get_parameter("dry_run_io").value)
+        self._laser_mode = str(self.get_parameter("laser_mode").value).strip().lower()
+        if self._laser_mode not in ("robotiq_socket", "set_io"):
+            raise ValueError(
+                f"Unsupported laser_mode={self._laser_mode!r}; expected 'robotiq_socket' or 'set_io'"
+            )
         self._laser_io_fun = int(self.get_parameter("laser_io_fun").value)
         self._laser_io_pin = int(self.get_parameter("laser_io_pin").value)
+        self._gripper_cfg = RobotiqConfig(
+            host=str(self.get_parameter("gripper_host").value),
+            port=int(self.get_parameter("gripper_port").value),
+            release_pos=clamp_u8(int(self.get_parameter("gripper_release_pos").value)),
+            press_pos=clamp_u8(int(self.get_parameter("gripper_press_pos").value)),
+            force=clamp_u8(int(self.get_parameter("gripper_force").value)),
+            speed=clamp_u8(int(self.get_parameter("gripper_speed").value)),
+            timeout_s=max(0.1, float(self.get_parameter("gripper_timeout_s").value)),
+        )
         trajectory_topic = str(self.get_parameter("trajectory_topic").value)
         set_io_service = str(self.get_parameter("set_io_service").value)
 
@@ -131,7 +159,19 @@ class PointingControllerNode(Node):
         self._traj_pub = self.create_publisher(
             JointTrajectory, trajectory_topic, 10
         )
-        self._set_io_client = self.create_client(SetIO, set_io_service)
+        self._set_io_client = (
+            self.create_client(SetIO, set_io_service)
+            if self._laser_mode == "set_io"
+            else None
+        )
+        self._gripper_client = (
+            RobotiqGripperClient(
+                self._gripper_cfg,
+                on_error=self._on_gripper_error,
+            )
+            if self._laser_mode == "robotiq_socket"
+            else None
+        )
 
         self._target_sub = self.create_subscription(
             Vector3Stamped,
@@ -155,7 +195,7 @@ class PointingControllerNode(Node):
             f"yaw_offset={cfg.base_yaw_offset_deg:.1f}deg, "
             f"pan=[{limits.pan_min_deg}, {limits.pan_max_deg}]deg, "
             f"tilt=[{limits.tilt_min_deg}, {limits.tilt_max_deg}]deg, "
-            f"dry_run_io={self._dry_run_io}"
+            f"laser_mode={self._laser_mode}, dry_run_io={self._dry_run_io}"
         )
 
     def _on_target_vector(self, msg: Vector3Stamped) -> None:
@@ -225,18 +265,59 @@ class PointingControllerNode(Node):
 
         self._traj_pub.publish(msg)
 
+    def _on_gripper_error(self, message: str) -> None:
+        now_mono = time.monotonic()
+        if (now_mono - self._last_io_warn_mono_s) >= 5.0:
+            self._last_io_warn_mono_s = now_mono
+            self.get_logger().warning(message)
+
     def _apply_laser_state(self, laser_on: bool, now_mono: float) -> None:
         if laser_on == self._last_laser_on:
             return
 
         if self._dry_run_io:
             self._last_laser_on = laser_on
+            if self._laser_mode == "robotiq_socket":
+                pos = (
+                    self._gripper_cfg.press_pos
+                    if laser_on
+                    else self._gripper_cfg.release_pos
+                )
+                detail = (
+                    f"mode=robotiq_socket, pos={pos}, "
+                    f"force={self._gripper_cfg.force}"
+                )
+            else:
+                detail = f"mode=set_io, fun={self._laser_io_fun}, pin={self._laser_io_pin}"
             self.get_logger().info(
-                f"Laser [DRY-RUN] -> {'ON' if laser_on else 'OFF'} "
-                f"(fun={self._laser_io_fun}, pin={self._laser_io_pin})"
+                f"Laser [DRY-RUN] -> {'ON' if laser_on else 'OFF'} ({detail})"
             )
             return
 
+        if self._laser_mode == "robotiq_socket":
+            assert self._gripper_client is not None
+            if not self._gripper_client.host:
+                if (now_mono - self._last_io_warn_mono_s) >= 5.0:
+                    self._last_io_warn_mono_s = now_mono
+                    self.get_logger().warning(
+                        "Cannot actuate laser gripper: gripper_host is empty and "
+                        "EE106_UR_ROBOT_IP is unset"
+                    )
+                return
+            pos = (
+                self._gripper_cfg.press_pos
+                if laser_on
+                else self._gripper_cfg.release_pos
+            )
+            self._last_laser_on = laser_on
+            self._gripper_client.send_move_async(pos)
+            self.get_logger().info(
+                f"Laser (gripper) -> {'ON' if laser_on else 'OFF'} "
+                f"(pos={pos}, force={self._gripper_cfg.force})"
+            )
+            return
+
+        assert self._set_io_client is not None
         if not self._set_io_client.service_is_ready():
             if (now_mono - self._last_io_warn_mono_s) >= 5.0:
                 self._last_io_warn_mono_s = now_mono
@@ -274,25 +355,38 @@ class PointingControllerNode(Node):
             self.get_logger().info(f"Laser -> {'ON' if desired_on else 'OFF'}")
 
     def shutdown_laser(self) -> None:
-        """Best-effort laser shutoff when the node shuts down."""
-        if self._dry_run_io:
-            if self._last_laser_on:
-                self.get_logger().info("Laser [DRY-RUN] -> OFF (shutdown)")
-            self._last_laser_on = False
-            return
+        """Best-effort laser shutoff (and gripper release) when the node shuts down."""
+        try:
+            if self._dry_run_io:
+                if self._last_laser_on:
+                    self.get_logger().info("Laser [DRY-RUN] -> OFF (shutdown)")
+                self._last_laser_on = False
+                return
 
-        if self._set_io_client.service_is_ready():
-            req = SetIO.Request()
-            req.fun = int(self._laser_io_fun)
-            req.pin = int(self._laser_io_pin)
-            req.state = 0.0
-            future = self._set_io_client.call_async(req)
-            self._last_laser_on = False
-            if rclpy.ok():
-                try:
-                    rclpy.spin_until_future_complete(self, future, timeout_sec=0.3)
-                except Exception:  # pragma: no cover - best-effort shutdown guard
-                    pass
+            if self._laser_mode == "robotiq_socket":
+                if self._gripper_client is not None and self._gripper_client.host:
+                    self._gripper_client.send_move_sync(self._gripper_cfg.release_pos)
+                    self.get_logger().info(
+                        f"Laser (gripper) -> OFF (shutdown release pos={self._gripper_cfg.release_pos})"
+                    )
+                self._last_laser_on = False
+                return
+
+            if self._set_io_client is not None and self._set_io_client.service_is_ready():
+                req = SetIO.Request()
+                req.fun = int(self._laser_io_fun)
+                req.pin = int(self._laser_io_pin)
+                req.state = 0.0
+                future = self._set_io_client.call_async(req)
+                self._last_laser_on = False
+                if rclpy.ok():
+                    try:
+                        rclpy.spin_until_future_complete(self, future, timeout_sec=0.3)
+                    except Exception:  # pragma: no cover - best-effort shutdown guard
+                        pass
+        finally:
+            if self._gripper_client is not None:
+                self._gripper_client.close()
 
 
 def main(args=None) -> None:

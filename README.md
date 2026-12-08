@@ -58,17 +58,19 @@ Offline-first ROS 2 Python (`rclpy`) package for indoor UR7e laser satellite tra
     │   ├── satellite_selector.py       # Orbital math, CSV caching, & failover logic
     │   ├── ephemeris_manager_node.py   # ROS 2 node publishing satellite direction
     │   ├── kinematics_utils.py         # 2-DOF turret math, safety limits, & state machine
-    │   └── pointing_controller_node.py # ROS 2 node commanding UR7e & laser I/O
+    │   ├── robotiq_gripper.py          # Robotiq port 63352 client + calibrate_gripper
+    │   └── pointing_controller_node.py # ROS 2 node commanding UR7e & laser gripper
     └── test/
         ├── test_satellite_selector.py  # Unit tests (Step 1: 5 tests)
-        └── test_kinematics_utils.py    # Unit tests (Step 2: 8 tests)
+        ├── test_kinematics_utils.py    # Unit tests (Step 2: 10 tests)
+        └── test_robotiq_gripper.py     # Unit tests (Gripper: 4 tests)
 ```
 
 ## 1. Setup, Unit Tests & Build
 
 ```bash
 pip install -r requirements.txt
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -v   # 13/13 pure-Python unit tests
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 pytest -v   # 19/19 pure-Python unit tests
 
 source /opt/ros/humble/setup.bash
 colcon build --packages-select sat_tracker
@@ -93,12 +95,17 @@ ros2 launch sat_tracker sat_tracker.launch.py \
    ur7e_utils enable comms
    ros2 control list_controllers   # confirm scaled_joint_trajectory_controller is active
    ```
-2. Launch `sat_tracker` without starting a duplicate UR driver (`start_ur_driver:=false`):
+2. Calibrate the Robotiq gripper positions (`gripper_release_pos` and `gripper_press_pos`) before disabling `dry_run_io`:
+   ```bash
+   ros2 run sat_tracker calibrate_gripper
+   ```
+   Save the printed values into [tracker_params.yaml](src/sat_tracker/config/tracker_params.yaml) and rebuild (`colcon build --packages-select sat_tracker && source install/setup.bash`).
+3. Launch `sat_tracker` without starting a duplicate UR driver (`start_ur_driver:=false`):
    ```bash
    ros2 launch sat_tracker sat_tracker.launch.py \
-     start_ur_driver:=false dry_run_io:=true offline_only:=true
+     start_ur_driver:=false dry_run_io:=false offline_only:=true
    ```
-   *(Once bounds are verified, set the teach-pendant speed slider to `100%` during live tracking so `scaled_joint_trajectory_controller` doesn't scale down satellite speed and fall behind; `slew_max_joint_speed_deg_s` already limits slew speed in software. Set `offline_only:=false` once with internet to refresh `~/.cache/sat_tracker/starlink.csv`, and `dry_run_io:=false` when ready to toggle the physical laser output.)*
+   *(Use `dry_run_io:=true` first to verify motion without squeezing the claw. Once bounds are verified, set the teach-pendant speed slider to `100%` during live tracking so `scaled_joint_trajectory_controller` doesn't scale down satellite speed and fall behind; `slew_max_joint_speed_deg_s` already limits slew speed in software. Set `offline_only:=false` once with internet to refresh `~/.cache/sat_tracker/starlink.csv`.)*
 
 ### C. Monitor Telemetry & Trigger Obstruction Failover
 In another terminal (after `source install/setup.bash`):
