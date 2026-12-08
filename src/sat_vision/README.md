@@ -176,7 +176,7 @@ For each `/sky_vision/obstacle_3d` message:
 
 Both lookups use the image timestamp, so the arm pose matches what the camera saw even while the arm is moving. Lookups never block: if TF has not arrived yet, the obstacle is retried on the next tick until it is `max_obstacle_age_s` old.
 
-Publishes `/sky_vision/obstruction` (JSON status for every evaluation) and `/sky_vision/obstruction_markers`: the beam (green = clear, red = blocked while tracking, orange = would block but not tracking), the polygon in `base_link`, and the hit point.
+Publishes `/sky_vision/obstruction` at the check rate, whether or not an obstacle is present. Its `reason` field says what happened: `no_obstacle`, `waiting_for_tf: <error>`, `obstacle_dropped: <why>`, `clear` or `hit`. It also publishes `/sky_vision/obstruction_markers` in `base_link`: the beam, drawn all the time from the latest `laser_link` pose (green = clear, red = blocked while tracking, orange = would block but not tracking), plus the polygon and hit point when an obstacle is checked.
 
 ## 4. Running
 
