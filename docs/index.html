@@ -29,10 +29,7 @@
   .chip { font-family:"JetBrains Mono", monospace; font-size:.8rem; border:1px solid var(--line); background:var(--panel); padding:.35rem .7rem; border-radius:999px; color:var(--muted); }
   .chip b { color:var(--ink); font-weight:600; }
   .state { display:inline-block; font-family:"JetBrains Mono", monospace; font-size:.78rem; font-weight:600; padding:.25rem .6rem; border-radius:4px; letter-spacing:.06em; }
-  .s-idle { background:var(--slate); color:#fff; }
-  .s-slew { background:var(--amber); color:#1a1205; }
   .s-track { background:var(--laser); color:#fff; box-shadow:0 0 18px rgba(255,59,48,.45); }
-  .s-fault { background:var(--fault); color:#fff; }
   nav { position:sticky; top:0; z-index:5; background:rgba(11,15,26,.92); backdrop-filter:blur(6px); border-bottom:1px solid var(--line); }
   nav ul { list-style:none; margin:0; padding:.75rem 1.5rem; display:flex; flex-wrap:wrap; justify-content:center; gap:.4rem 1.1rem; }
   nav a { color:var(--muted); text-decoration:none; font-family:"JetBrains Mono", monospace; font-size:.82rem; }
@@ -44,7 +41,6 @@
   h2 { font-family:"Space Grotesk", sans-serif; font-size:1.7rem; margin:0; }
   h3 { font-family:"Space Grotesk", sans-serif; font-size:1.1rem; margin:1.2rem 0 .3rem; }
   p { margin:.5rem 0; color:#D6DCE8; }
-  .prompt { color:var(--muted); font-size:.9rem; font-style:italic; }
   .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:1rem; margin:1.2rem 0; }
   .tile { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:1rem 1.1rem; }
   .tile .label { font-family:"JetBrains Mono", monospace; font-size:.75rem; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
@@ -58,8 +54,15 @@
   .node { background:var(--panel); border-left:3px solid var(--laser); border-radius:8px; padding:1rem 1.1rem; }
   .node code { font-family:"JetBrains Mono", monospace; font-size:.85rem; color:var(--laser); }
   code { font-family:"JetBrains Mono", monospace; font-size:.88rem; }
-  .media { border:1px dashed var(--line); border-radius:8px; padding:1.3rem; text-align:center; color:var(--muted); font-family:"JetBrains Mono", monospace; font-size:.82rem; margin:1rem 0; }
-  .todo { border:1px dashed var(--amber); color:var(--amber); padding:.5rem .8rem; border-radius:6px; font-family:"JetBrains Mono", monospace; font-size:.8rem; margin:1rem 0; }
+  /* TODO markers: every unfinished item uses this */
+  .ph { display:inline-block; background:#FFD60A; color:#000; font-family:"JetBrains Mono", monospace; font-size:.8rem; font-weight:800; padding:.2rem .5rem; border-radius:4px; line-height:1.4; box-shadow:0 0 0 2px #000, 0 0 0 4px #FFD60A; margin:.1rem .2rem; text-transform:uppercase; letter-spacing:.02em; }
+  .ph::before { content:"\26A0  "; }
+  .ph-block { display:block; border:3px solid #FFD60A; color:#FFD60A; font-family:"JetBrains Mono", monospace; font-size:.95rem; font-weight:800; padding:1.4rem; border-radius:8px; text-align:center; margin:1.2rem 0; text-transform:uppercase; background:repeating-linear-gradient(45deg, rgba(255,214,10,.12) 0 12px, rgba(0,0,0,0) 12px 24px); }
+  .ph-block::before { content:"\26A0  OPEN ITEM: "; }
+  .draft-banner { background:#FFD60A; border-bottom:3px solid #000; color:#1a1205; text-align:center; font-family:"JetBrains Mono", monospace; font-size:.82rem; font-weight:600; padding:.6rem 1rem; letter-spacing:.04em; }
+  .open-items { border:1px solid var(--amber); border-radius:10px; padding:1rem 1.2rem; margin:1.5rem 0; }
+  .open-items h3 { margin-top:0; color:var(--amber); }
+  .open-items li { font-size:.92rem; }
   ol { padding-left:1.3rem; color:#D6DCE8; }
   li { margin:.3rem 0; }
   .team-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:1rem; }
@@ -73,8 +76,10 @@
 </head>
 <body>
 
+<div class="draft-banner">DRAFT · Items marked TODO are not finished yet and must be filled in before submission</div>
+
 <header class="hero stars">
-  <p class="kicker">EECS 106A/206A · Fall 2026 · Team [##]</p>
+  <p class="kicker">EECS 106A/206A · Fall 2026 · Team <span class="ph">TODO: team number</span></p>
   <h1>Project Sunflower</h1>
   <p class="sub">A UR7e arm points a laser at the ceiling to follow live Starlink satellites, and switches to a backup the moment something blocks the beam.</p>
 
@@ -99,6 +104,7 @@
 
 <nav>
   <ul>
+    <li><a href="#open">Open items</a></li>
     <li><a href="#video">Video</a></li>
     <li><a href="#intro">01 Intro</a></li>
     <li><a href="#design">02 Design</a></li>
@@ -112,10 +118,28 @@
 
 <main>
 
+  <section id="open">
+    <div class="open-items">
+      <h3>Open items before submission</h3>
+      <ul>
+        <li>Team number and course designation (106A or 206A)</li>
+        <li>Demo video link and live demo footage</li>
+        <li>Real-world applications</li>
+        <li>Confirm the success targets (2 cm, 1.5 s) still apply</li>
+        <li>Confirm the laser model and power, and whether the C922 camera and AR tags are used</li>
+        <li>Photos, CAD, and node diagrams</li>
+        <li>All measured results</li>
+        <li>Conclusion text</li>
+        <li>Team bios and contributions for everyone</li>
+        <li>CAD and datasheet links</li>
+      </ul>
+    </div>
+  </section>
+
   <section id="video">
     <div class="sec-head"><span class="num">▶</span><h2>Project Video</h2></div>
-    <p class="prompt">Describe the purpose of the project and show it in action.</p>
-    <div class="media">[Embedded video: YouTube or other host]</div>
+    <p>Describe the purpose of the project and show it in action.</p>
+    <div class="ph-block">TODO: embed the project video (YouTube or other host)</div>
   </section>
 
   <section id="intro">
@@ -125,14 +149,14 @@
     <h3>Why it is interesting</h3>
     <p>Satellite passes are fast and curved, and the arm has to follow them smoothly without leaving its safe workspace. The system works with no Wi-Fi on demo day, so satellite positions are computed locally from a cached catalog. Smooth motion, safety clamping, and reliable switching between targets matter more than arc-second precision.</p>
     <h3>Real-world robotics applications</h3>
-    <p>[Applications: pointing mechanisms for ground stations, offline-first tracking for field robots, safety-limited turret control for sensors or cameras.]</p>
+    <p><span class="ph">TODO: list real-world applications</span></p>
   </section>
 
   <section id="design">
     <div class="sec-head"><span class="num">02</span><h2>Design</h2></div>
     <h3>Design criteria</h3>
     <p>Keep working with zero Wi-Fi on demo day, move the arm smoothly, keep the beam inside a calibrated ceiling window (pan 0° to 180°, elevation 50° to 82°), and turn the laser off whenever the robot is idle, slewing, or faulted. Recover from an obstruction by switching satellites.</p>
-    <p class="prompt">The proposal targeted under 2 cm of ceiling error and under 1.5 s satellite switches. Confirm these still apply.</p>
+    <p><span class="ph">TODO: confirm the 2 cm error and 1.5 s switch targets from the proposal still apply</span></p>
     <h3>Chosen design</h3>
     <p>Two decoupled ROS 2 nodes. <code>ephemeris_manager_node</code> answers where the satellite is. <code>pointing_controller_node</code> answers how the UR7e should move. Pure-Python modules (<code>satellite_selector.py</code>, <code>kinematics_utils.py</code>) hold the orbital and kinematics logic, so they can be unit tested without ROS.</p>
     <p>The arm runs in 2-DOF turret mode. Four joints stay in a fixed, safe posture, and only the base pan and one wrist joint aim the laser. Satellite positions come from a cached CelesTrak Starlink file, propagated locally with <code>skyfield</code>.</p>
@@ -147,32 +171,33 @@
       </tbody>
     </table>
     <h3>Robustness</h3>
-    <p>Software limits clamp pan to [0°, 180°] and wrist tilt to [−85°, 5°]. A 1.5 s watchdog on joint states and the target vector puts the controller in FAULT and turns the laser off. Slew speed is capped at 25°/s. [Add durability and efficiency results once measured.]</p>
+    <p>Software limits clamp pan to [0°, 180°] and wrist tilt to [−85°, 5°]. A 1.5 s watchdog on joint states and the target vector puts the controller in FAULT and turns the laser off. Slew speed is capped at 25°/s.</p>
+    <p><span class="ph">TODO: add durability and efficiency results</span></p>
   </section>
 
   <section id="implementation">
     <div class="sec-head"><span class="num">03</span><h2>Build</h2></div>
     <h3>Hardware</h3>
     <p>The UR7e carries the laser pointer on its flange. The laser is switched through the UR driver's <code>set_io</code> service. Logging-only mode (<code>dry_run_io:=true</code>) lets the software run before the laser relay is wired.</p>
-    <div class="media">[Photos and CAD of the laser mount and the arm setup in the lab]</div>
+    <div class="ph-block">TODO: add photos and CAD of the laser mount and the arm setup</div>
     <h3>Parts</h3>
     <table>
       <thead><tr><th>Part</th><th>Qty</th><th>Purpose</th></tr></thead>
       <tbody>
         <tr><td>Universal Robots UR7e with parallel gripper</td><td>1</td><td>Pointing actuator</td></tr>
-        <tr><td>Laser pointer (5 mW in the proposal, confirm)</td><td>1</td><td>Visualizes the tracked satellite direction</td></tr>
+        <tr><td>Laser pointer <span class="ph">TODO: confirm model and power (5 mW in proposal)</span></td><td>1</td><td>Visualizes the tracked satellite direction</td></tr>
         <tr><td>3D-printed laser adapter</td><td>1</td><td>Holds the laser in the gripper</td></tr>
         <tr><td>Software: ROS 2, ur_robot_driver, skyfield, numpy, pytest</td><td>—</td><td>Control, orbital math, tests</td></tr>
       </tbody>
     </table>
-    <div class="todo">The proposal listed a Logitech C922 camera and AR tags. The repo doesn't use them yet, so confirm whether they belong here.</div>
+    <p><span class="ph">TODO: confirm whether the Logitech C922 camera and AR tags from the proposal are used</span></p>
     <h3>Software</h3>
     <div class="node-list">
       <div class="node"><code>ephemeris_manager_node</code><p>Loads the cached catalog and screens it over a 20-minute window for satellites entering the ceiling bounds. Propagates the active satellite at 20 Hz and publishes a unit ENU vector on <code>/sat_tracker/target_vector</code>. Keeps satellites with at least 30 s remaining. On obstruction, blacklists the current satellite for 120 s and picks a backup at least 25° away.</p></div>
       <div class="node"><code>pointing_controller_node</code><p>Converts ENU vectors into the UR7e base frame using the room yaw offset (59.0°). Runs IDLE, SLEWING, TRACKING, and FAULT on <code>/pointing_controller/state</code>. In tracking it predicts 3 s ahead and replans every 2 s, or sooner if error exceeds 1.5°.</p></div>
     </div>
     <p>Also: <code>sat_tracker.launch.py</code> starts both nodes with an optional UR driver, and <code>config/tracker_params.yaml</code> holds the lab coordinates (37.87493° N, 122.25783° W), ceiling bounds, and motion tuning.</p>
-    <div class="media">[Node graph and flow chart]</div>
+    <div class="ph-block">TODO: add the node graph and flow chart</div>
     <h3>How the system works</h3>
     <ol>
       <li>The ephemeris node loads or refreshes <code>starlink.csv</code> and finds satellites that will cross the ceiling window.</li>
@@ -185,53 +210,53 @@
 
   <section id="results">
     <div class="sec-head"><span class="num">04</span><h2>Results</h2></div>
-    <p class="prompt">The repo is marked Pre-Laser Complete. Report offline selection results, mock hardware runs, and live tests as they happen.</p>
+    <p>The repo is marked Pre-Laser Complete. Report offline selection results, mock hardware runs, and live tests as they happen.</p>
     <div class="tiles">
-      <div class="tile"><div class="label">Ceiling error</div><div class="val">[ ]</div><div class="tgt">target &lt; 2 cm (confirm)</div></div>
-      <div class="tile"><div class="label">Switch time</div><div class="val">[ ]</div><div class="tgt">target &lt; 1.5 s (confirm)</div></div>
+      <div class="tile"><div class="label">Ceiling error</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">target &lt; 2 cm (confirm)</div></div>
+      <div class="tile"><div class="label">Switch time</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">target &lt; 1.5 s (confirm)</div></div>
       <div class="tile hit"><div class="label">Backup separation</div><div class="val">25°</div><div class="tgt">minimum, by design</div></div>
-      <div class="tile"><div class="label">Unit tests</div><div class="val">13/13</div><div class="tgt">target</div></div>
+      <div class="tile"><div class="label">Unit tests</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">repo target: 13 of 13</div></div>
     </div>
-    <div class="media">[RViz mock-hardware run]</div>
-    <div class="media">[Live demo video: tracking, obstruction, and switch]</div>
+    <div class="ph-block">TODO: add an RViz mock-hardware screenshot</div>
+    <div class="ph-block">TODO: add the live demo video (tracking, obstruction, and switch)</div>
   </section>
 
   <section id="conclusion">
     <div class="sec-head"><span class="num">05</span><h2>Conclusion</h2></div>
     <h3>Results against design criteria</h3>
-    <p>[Text]</p>
+    <p><span class="ph">TODO: write once results are measured</span></p>
     <h3>Difficulties</h3>
-    <p>[Text]</p>
+    <p><span class="ph">TODO: describe the difficulties you hit</span></p>
     <h3>Flaws, hacks, and improvements</h3>
-    <p>[Text]</p>
-    <div class="todo">Future work from the repo: a camera on the arm to call the obstruction service automatically, and wiring the physical laser relay (<code>dry_run_io:=false</code>).</div>
+    <p><span class="ph">TODO: list flaws, hacks, and improvements</span></p>
+    <p>Future work from the repo: a camera on the arm to call the obstruction service automatically, and wiring the physical laser relay (<code>dry_run_io:=false</code>).</p>
   </section>
 
   <section id="team">
     <div class="sec-head"><span class="num">06</span><h2>Team</h2></div>
     <div class="team-grid">
-      <div class="member"><div class="name">Aidan Jones</div><div class="role">Mechanical Engineering</div><p>Interested in robotics for aerospace applications. Experienced in CAD, thermal mechanics, and mechatronics.</p><p class="prompt">Contributions: [Fill in]</p></div>
-      <div class="member"><div class="name">Zachary McMullan</div><div class="role">EECS, fourth year</div><p>Interested in systems programming and kernel development.</p><p class="prompt">Contributions: repo author, ROS 2 package, both nodes, design document. [Confirm]</p></div>
-      <div class="member"><div class="name">Roopa Srinivas</div><div class="role">EECS</div><p>[Bio]</p><p class="prompt">Contributions: [Fill in]</p></div>
-      <div class="member"><div class="name">Bhavita Peddi</div><div class="role">[Major]</div><p>[Bio]</p><p class="prompt">Contributions: [Fill in]</p></div>
-      <div class="member"><div class="name">Liam Carrig Newsam</div><div class="role">[Major]</div><p>[Bio]</p><p class="prompt">Contributions: [Fill in]</p></div>
+      <div class="member"><div class="name">Aidan Jones</div><div class="role">Mechanical Engineering</div><p>Interested in robotics for aerospace applications. Experienced in CAD, thermal mechanics, and mechatronics.</p><p><span class="ph">TODO: contributions</span></p></div>
+      <div class="member"><div class="name">Zachary McMullan</div><div class="role">EECS, fourth year</div><p>Interested in systems programming and kernel development.</p><p><span class="ph">TODO: confirm and add contributions</span></p></div>
+      <div class="member"><div class="name">Roopa Srinivas</div><div class="role"><span class="ph">TODO: major</span></div><p><span class="ph">TODO: bio</span></p><p><span class="ph">TODO: contributions</span></p></div>
+      <div class="member"><div class="name">Bhavita Peddi</div><div class="role"><span class="ph">TODO: major</span></div><p><span class="ph">TODO: bio</span></p><p><span class="ph">TODO: contributions</span></p></div>
+      <div class="member"><div class="name">Liam Carrig Newsam</div><div class="role"><span class="ph">TODO: major</span></div><p><span class="ph">TODO: bio</span></p><p><span class="ph">TODO: contributions</span></p></div>
     </div>
   </section>
 
   <section id="materials">
     <div class="sec-head"><span class="num">07</span><h2>Additional Materials</h2></div>
     <ul>
-      <li>Code, URDFs, and launch files: GitHub repo <code>zacharymcmullan/106aFinal</code> (private)</li>
+      <li>Code, URDFs, and launch files: GitHub repo <code>zacharymcmullan/106aFinal</code></li>
       <li>Design document: <code>DESIGN.md</code> in the repo</li>
       <li>Quick start and test commands: <code>README.md</code> in the repo</li>
-      <li>CAD models for the laser mount: [links]</li>
-      <li>Datasheets (UR7e, laser pointer): [links]</li>
+      <li><span class="ph">TODO: CAD models for the laser mount</span></li>
+      <li><span class="ph">TODO: datasheets (UR7e, laser pointer)</span></li>
     </ul>
   </section>
 
 </main>
 
-<footer>PROJECT SUNFLOWER · TEAM [##] · EECS 106A/206A · FALL 2026</footer>
+<footer>PROJECT SUNFLOWER · TEAM <span class="ph">TODO: team number</span> · EECS 106A/206A · FALL 2026</footer>
 
 </body>
 </html>
