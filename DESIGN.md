@@ -4,7 +4,13 @@
 `sat_tracker` turns a Universal Robots **UR7e** arm with a laser pointer on its wrist into an automated **satellite-tracking turret**. For a 10-minute indoor demo, it aims the laser onto a safe half-circle on the ceiling to follow real Starlink satellites overhead. If someone blocks the beam (an obstruction), a single service call switches to a different satellite at least `25°` away.
 
 **Core design goals:**
-- **Works with zero Wi-Fi on demo day:** Downloads Starlink orbital data once to a local file (`starlink.csv`) and computes satellite positions locally on the computer.
+- **Works with zero Wi-Fi on demo day:** Downloads Starlink orbital data once to a local file (`starlink.csv`) and computes satellite positions locally on the compu# 5. Monitor state, status, & trigger obstruction failover (separate terminal)
+ros2 topic echo /pointing_controller/statarget std_srvs/srv/Trigger {}
+# 6. Monitor state, status, & trigger obstruction failover (separate terminal)
+ros2 topic echo /pointing_controller/state
+ros2 topic echo /sat_tracker/status --full-length
+ros2 service call /sat_tracker/obstruct_target std_srvs/srv/Trigger {}
+ter.
 - **Smooth, safe robot motion:** Keeps the robot inside a calibrated ceiling half-circle (`pan: 0° -> 180°`, `el: 50° -> 82°`), uses smooth trajectory splines instead of jerky step commands, and disables the laser whenever the robot is idle, slewing, or faulted.
 - **Modular ROS 2 architecture:** Separates "which satellite to point at" from "how the robot moves" so each part can be tested independently.
 
