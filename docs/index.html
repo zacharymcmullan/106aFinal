@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Project Sunflower: Autonomous Starlink Optical Ground Station</title>
+<meta name="description" content="Project Sunflower: a ROS 2 Python project that points a laser on a UR7e arm at a ceiling half-circle to track Starlink satellites, with failover to a backup satellite.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&family=JetBrains+Mono:wght@400;600&family=Inter:wght@400;500&display=swap">
+<style>
+  :root { --bg:#0B0F1A; --panel:#121829; --ink:#F2F4F8; --muted:#9AA4B8; --line:#243049; --laser:#FF3B30; --slate:#4A5568; --amber:#F5A524; --fault:#8B1A1A; }
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+  * { box-sizing:border-box; }
+  body { margin:0; color:var(--ink); background:var(--bg); font-family:"Inter", system-ui, sans-serif; line-height:1.6; }
+  .stars { background-image:
+      radial-gradient(1px 1px at 8% 14%, #fff 50%, transparent 51%),
+      radial-gradient(1px 1px at 22% 62%, #cfd8ea 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 41% 28%, #fff 50%, transparent 51%),
+      radial-gradient(1px 1px at 63% 9%, #cfd8ea 50%, transparent 51%),
+      radial-gradient(1px 1px at 78% 48%, #fff 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 92% 77%, #fff 50%, transparent 51%),
+      radial-gradient(1px 1px at 55% 85%, #cfd8ea 50%, transparent 51%); }
+  header.hero { padding:4rem 1.5rem 3rem; text-align:center; overflow:hidden; border-bottom:1px solid var(--line); }
+  .kicker { font-family:"JetBrains Mono", monospace; color:var(--laser); font-size:.82rem; letter-spacing:.14em; text-transform:uppercase; margin:0 0 .6rem; }
+  h1 { font-family:"Space Grotesk", sans-serif; font-size:3.2rem; line-height:1.05; margin:0 0 .4rem; font-weight:700; }
+  .sub { color:var(--muted); margin:0 auto; max-width:640px; font-size:1.05rem; }
+  .beam { display:block; width:min(780px, 100%); margin:2.2rem auto 0; }
+  .chips { display:flex; flex-wrap:wrap; justify-content:center; gap:.5rem; margin:1.4rem 0 0; }
+  .chip { font-family:"JetBrains Mono", monospace; font-size:.8rem; border:1px solid var(--line); background:var(--panel); padding:.35rem .7rem; border-radius:999px; color:var(--muted); }
+  .chip b { color:var(--ink); font-weight:600; }
+  .state { display:inline-block; font-family:"JetBrains Mono", monospace; font-size:.78rem; font-weight:600; padding:.25rem .6rem; border-radius:4px; letter-spacing:.06em; }
+  .s-idle { background:var(--slate); color:#fff; }
+  .s-slew { background:var(--amber); color:#1a1205; }
+  .s-track { background:var(--laser); color:#fff; box-shadow:0 0 18px rgba(255,59,48,.45); }
+  .s-fault { background:var(--fault); color:#fff; }
+  nav { position:sticky; top:0; z-index:5; background:rgba(11,15,26,.92); backdrop-filter:blur(6px); border-bottom:1px solid var(--line); }
+  nav ul { list-style:none; margin:0; padding:.75rem 1.5rem; display:flex; flex-wrap:wrap; justify-content:center; gap:.4rem 1.1rem; }
+  nav a { color:var(--muted); text-decoration:none; font-family:"JetBrains Mono", monospace; font-size:.82rem; }
+  nav a:hover { color:var(--laser); }
+  main { max-width:960px; margin:0 auto; padding:2.5rem 1.5rem 4rem; }
+  section { margin:2.5rem 0; }
+  .sec-head { display:flex; align-items:baseline; gap:.8rem; margin-bottom:.8rem; }
+  .num { font-family:"JetBrains Mono", monospace; color:var(--laser); font-size:.95rem; }
+  h2 { font-family:"Space Grotesk", sans-serif; font-size:1.7rem; margin:0; }
+  h3 { font-family:"Space Grotesk", sans-serif; font-size:1.1rem; margin:1.2rem 0 .3rem; }
+  p { margin:.5rem 0; color:#D6DCE8; }
+  .prompt { color:var(--muted); font-size:.9rem; font-style:italic; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:1rem; margin:1.2rem 0; }
+  .tile { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:1rem 1.1rem; }
+  .tile .label { font-family:"JetBrains Mono", monospace; font-size:.75rem; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
+  .tile .val { font-family:"Space Grotesk", sans-serif; font-size:2rem; font-weight:700; margin:.2rem 0; }
+  .tile .tgt { font-size:.85rem; color:var(--muted); }
+  .tile.hit { border-color:var(--laser); }
+  table { width:100%; border-collapse:collapse; margin:1rem 0; font-size:.93rem; }
+  th, td { text-align:left; padding:.55rem .6rem; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-family:"JetBrains Mono", monospace; font-size:.78rem; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; }
+  .node-list { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:1rem; }
+  .node { background:var(--panel); border-left:3px solid var(--laser); border-radius:8px; padding:1rem 1.1rem; }
+  .node code { font-family:"JetBrains Mono", monospace; font-size:.85rem; color:var(--laser); }
+  code { font-family:"JetBrains Mono", monospace; font-size:.88rem; }
+  .media { border:1px dashed var(--line); border-radius:8px; padding:1.3rem; text-align:center; color:var(--muted); font-family:"JetBrains Mono", monospace; font-size:.82rem; margin:1rem 0; }
+  .todo { border:1px dashed var(--amber); color:var(--amber); padding:.5rem .8rem; border-radius:6px; font-family:"JetBrains Mono", monospace; font-size:.8rem; margin:1rem 0; }
+  ol { padding-left:1.3rem; color:#D6DCE8; }
+  li { margin:.3rem 0; }
+  .team-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:1rem; }
+  .member { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:1rem 1.1rem; }
+  .member .name { font-family:"Space Grotesk", sans-serif; font-weight:600; font-size:1.05rem; }
+  .member .role { font-family:"JetBrains Mono", monospace; font-size:.72rem; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; margin-bottom:.4rem; }
+  footer { border-top:1px solid var(--line); text-align:center; color:var(--muted); font-family:"JetBrains Mono", monospace; font-size:.78rem; padding:1.5rem 1rem; }
+  @keyframes travel { from { offset-distance:0%; } to { offset-distance:100%; } }
+  .sat { offset-path:path("M 90 230 Q 390 -30 690 230"); animation:travel 14s linear infinite; }
+</style>
+</head>
+<body>
+
+<header class="hero stars">
+  <p class="kicker">EECS 106A/206A · Fall 2026 · Team [##]</p>
+  <h1>Project Sunflower</h1>
+  <p class="sub">A UR7e arm points a laser at the ceiling to follow live Starlink satellites, and switches to a backup the moment something blocks the beam.</p>
+
+  <svg class="beam" viewBox="0 0 780 260" aria-label="Diagram: the arm base sends a red laser beam to a satellite arc on the ceiling window">
+    <path d="M 90 230 Q 390 -30 690 230" fill="none" stroke="#4A5568" stroke-width="1.5" stroke-dasharray="6 6"/>
+    <path d="M 90 230 L 390 20" stroke="#FF3B30" stroke-width="2" opacity=".9"/>
+    <line x1="60" y1="230" x2="720" y2="230" stroke="#243049" stroke-width="1"/>
+    <rect x="370" y="208" width="40" height="22" rx="4" fill="#121829" stroke="#243049"/>
+    <text x="390" y="250" fill="#9AA4B8" font-family="JetBrains Mono, monospace" font-size="12" text-anchor="middle">UR7e base</text>
+    <circle cx="390" cy="20" r="5" fill="#FF3B30"/>
+    <text x="390" y="8" fill="#FF3B30" font-family="JetBrains Mono, monospace" font-size="12" text-anchor="middle">LASER SPOT</text>
+    <circle class="sat" r="6" fill="#F2F4F8"/>
+  </svg>
+
+  <div class="chips">
+    <span class="chip">AZ <b>211° → 31°</b></span>
+    <span class="chip">EL <b>50° → 82°</b></span>
+    <span class="chip">BACKUP ≥ <b>25°</b></span>
+    <span class="chip">STATE <span class="state s-track">TRACKING</span></span>
+  </div>
+</header>
+
+<nav>
+  <ul>
+    <li><a href="#video">Video</a></li>
+    <li><a href="#intro">01 Intro</a></li>
+    <li><a href="#design">02 Design</a></li>
+    <li><a href="#implementation">03 Build</a></li>
+    <li><a href="#results">04 Results</a></li>
+    <li><a href="#conclusion">05 Conclusion</a></li>
+    <li><a href="#team">06 Team</a></li>
+    <li><a href="#materials">07 Materials</a></li>
+  </ul>
+</nav>
+
+<main>
+
+  <section id="video">
+    <div class="sec-head"><span class="num">▶</span><h2>Project Video</h2></div>
+    <p class="prompt">Describe the purpose of the project and show it in action.</p>
+    <div class="media">[Embedded video: YouTube or other host]</div>
+  </section>
+
+  <section id="intro">
+    <div class="sec-head"><span class="num">01</span><h2>Introduction</h2></div>
+    <h3>End goal</h3>
+    <p>The goal is a 10-minute indoor demo in which a fixed Universal Robots UR7e arm, with a flange-mounted laser pointer, keeps the laser on real Starlink satellites as they cross a calibrated ceiling half-circle. When an obstruction is reported, the system switches to a backup satellite at least 25° away.</p>
+    <h3>Why it is interesting</h3>
+    <p>Satellite passes are fast and curved, and the arm has to follow them smoothly without leaving its safe workspace. The system works with no Wi-Fi on demo day, so satellite positions are computed locally from a cached catalog. Smooth motion, safety clamping, and reliable switching between targets matter more than arc-second precision.</p>
+    <h3>Real-world robotics applications</h3>
+    <p>[Applications: pointing mechanisms for ground stations, offline-first tracking for field robots, safety-limited turret control for sensors or cameras.]</p>
+  </section>
+
+  <section id="design">
+    <div class="sec-head"><span class="num">02</span><h2>Design</h2></div>
+    <h3>Design criteria</h3>
+    <p>Keep working with zero Wi-Fi on demo day, move the arm smoothly, keep the beam inside a calibrated ceiling window (pan 0° to 180°, elevation 50° to 82°), and turn the laser off whenever the robot is idle, slewing, or faulted. Recover from an obstruction by switching satellites.</p>
+    <p class="prompt">The proposal targeted under 2 cm of ceiling error and under 1.5 s satellite switches. Confirm these still apply.</p>
+    <h3>Chosen design</h3>
+    <p>Two decoupled ROS 2 nodes. <code>ephemeris_manager_node</code> answers where the satellite is. <code>pointing_controller_node</code> answers how the UR7e should move. Pure-Python modules (<code>satellite_selector.py</code>, <code>kinematics_utils.py</code>) hold the orbital and kinematics logic, so they can be unit tested without ROS.</p>
+    <p>The arm runs in 2-DOF turret mode. Four joints stay in a fixed, safe posture, and only the base pan and one wrist joint aim the laser. Satellite positions come from a cached CelesTrak Starlink file, propagated locally with <code>skyfield</code>.</p>
+    <h3>Trade-offs</h3>
+    <table>
+      <thead><tr><th>Choice</th><th>Alternative</th><th>Trade-off</th></tr></thead>
+      <tbody>
+        <tr><td>Offline catalog, refreshed every 12 hours</td><td>Live satellite position API</td><td>No Wi-Fi dependence, but data can be up to 12 hours old</td></tr>
+        <tr><td>2-DOF turret mode</td><td>Full 6-DOF inverse kinematics</td><td>Avoids singularities and cable twist, but limits the poses the arm can reach</td></tr>
+        <tr><td>Single-shot slews, then 2 s spline replanning</td><td>Command a new target every cycle</td><td>Avoids interrupting the trajectory controller, but the beam can lag up to 2 s</td></tr>
+        <tr><td>Blacklist the obstructed satellite for 120 s</td><td>Switch immediately on every trigger</td><td>Prevents cascading switches, but a satellite can't return for 2 minutes</td></tr>
+      </tbody>
+    </table>
+    <h3>Robustness</h3>
+    <p>Software limits clamp pan to [0°, 180°] and wrist tilt to [−85°, 5°]. A 1.5 s watchdog on joint states and the target vector puts the controller in FAULT and turns the laser off. Slew speed is capped at 25°/s. [Add durability and efficiency results once measured.]</p>
+  </section>
+
+  <section id="implementation">
+    <div class="sec-head"><span class="num">03</span><h2>Build</h2></div>
+    <h3>Hardware</h3>
+    <p>The UR7e carries the laser pointer on its flange. The laser is switched through the UR driver's <code>set_io</code> service. Logging-only mode (<code>dry_run_io:=true</code>) lets the software run before the laser relay is wired.</p>
+    <div class="media">[Photos and CAD of the laser mount and the arm setup in the lab]</div>
+    <h3>Parts</h3>
+    <table>
+      <thead><tr><th>Part</th><th>Qty</th><th>Purpose</th></tr></thead>
+      <tbody>
+        <tr><td>Universal Robots UR7e with parallel gripper</td><td>1</td><td>Pointing actuator</td></tr>
+        <tr><td>Laser pointer (5 mW in the proposal, confirm)</td><td>1</td><td>Visualizes the tracked satellite direction</td></tr>
+        <tr><td>3D-printed laser adapter</td><td>1</td><td>Holds the laser in the gripper</td></tr>
+        <tr><td>Software: ROS 2, ur_robot_driver, skyfield, numpy, pytest</td><td>—</td><td>Control, orbital math, tests</td></tr>
+      </tbody>
+    </table>
+    <div class="todo">The proposal listed a Logitech C922 camera and AR tags. The repo doesn't use them yet, so confirm whether they belong here.</div>
+    <h3>Software</h3>
+    <div class="node-list">
+      <div class="node"><code>ephemeris_manager_node</code><p>Loads the cached catalog and screens it over a 20-minute window for satellites entering the ceiling bounds. Propagates the active satellite at 20 Hz and publishes a unit ENU vector on <code>/sat_tracker/target_vector</code>. Keeps satellites with at least 30 s remaining. On obstruction, blacklists the current satellite for 120 s and picks a backup at least 25° away.</p></div>
+      <div class="node"><code>pointing_controller_node</code><p>Converts ENU vectors into the UR7e base frame using the room yaw offset (59.0°). Runs IDLE, SLEWING, TRACKING, and FAULT on <code>/pointing_controller/state</code>. In tracking it predicts 3 s ahead and replans every 2 s, or sooner if error exceeds 1.5°.</p></div>
+    </div>
+    <p>Also: <code>sat_tracker.launch.py</code> starts both nodes with an optional UR driver, and <code>config/tracker_params.yaml</code> holds the lab coordinates (37.87493° N, 122.25783° W), ceiling bounds, and motion tuning.</p>
+    <div class="media">[Node graph and flow chart]</div>
+    <h3>How the system works</h3>
+    <ol>
+      <li>The ephemeris node loads or refreshes <code>starlink.csv</code> and finds satellites that will cross the ceiling window.</li>
+      <li>It tracks the active satellite and publishes its direction at 20 Hz.</li>
+      <li>The pointing controller converts that direction into a pan and tilt target and slews to it.</li>
+      <li>Once it settles, it enters TRACKING, turns the laser on, and replans every 2 s.</li>
+      <li>If an obstruction is reported, the ephemeris node blacklists the satellite, picks a backup at least 25° away, and the controller slews to it with the laser off.</li>
+    </ol>
+  </section>
+
+  <section id="results">
+    <div class="sec-head"><span class="num">04</span><h2>Results</h2></div>
+    <p class="prompt">The repo is marked Pre-Laser Complete. Report offline selection results, mock hardware runs, and live tests as they happen.</p>
+    <div class="tiles">
+      <div class="tile"><div class="label">Ceiling error</div><div class="val">[ ]</div><div class="tgt">target &lt; 2 cm (confirm)</div></div>
+      <div class="tile"><div class="label">Switch time</div><div class="val">[ ]</div><div class="tgt">target &lt; 1.5 s (confirm)</div></div>
+      <div class="tile hit"><div class="label">Backup separation</div><div class="val">25°</div><div class="tgt">minimum, by design</div></div>
+      <div class="tile"><div class="label">Unit tests</div><div class="val">13/13</div><div class="tgt">target</div></div>
+    </div>
+    <div class="media">[RViz mock-hardware run]</div>
+    <div class="media">[Live demo video: tracking, obstruction, and switch]</div>
+  </section>
+
+  <section id="conclusion">
+    <div class="sec-head"><span class="num">05</span><h2>Conclusion</h2></div>
+    <h3>Results against design criteria</h3>
+    <p>[Text]</p>
+    <h3>Difficulties</h3>
+    <p>[Text]</p>
+    <h3>Flaws, hacks, and improvements</h3>
+    <p>[Text]</p>
+    <div class="todo">Future work from the repo: a camera on the arm to call the obstruction service automatically, and wiring the physical laser relay (<code>dry_run_io:=false</code>).</div>
+  </section>
+
+  <section id="team">
+    <div class="sec-head"><span class="num">06</span><h2>Team</h2></div>
+    <div class="team-grid">
+      <div class="member"><div class="name">Aidan Jones</div><div class="role">Mechanical Engineering</div><p>Interested in robotics for aerospace applications. Experienced in CAD, thermal mechanics, and mechatronics.</p><p class="prompt">Contributions: [Fill in]</p></div>
+      <div class="member"><div class="name">Zachary McMullan</div><div class="role">EECS, fourth year</div><p>Interested in systems programming and kernel development.</p><p class="prompt">Contributions: repo author, ROS 2 package, both nodes, design document. [Confirm]</p></div>
+      <div class="member"><div class="name">Roopa Srinivas</div><div class="role">EECS</div><p>[Bio]</p><p class="prompt">Contributions: [Fill in]</p></div>
+      <div class="member"><div class="name">Bhavita Peddi</div><div class="role">[Major]</div><p>[Bio]</p><p class="prompt">Contributions: [Fill in]</p></div>
+      <div class="member"><div class="name">Liam Carrig Newsam</div><div class="role">[Major]</div><p>[Bio]</p><p class="prompt">Contributions: [Fill in]</p></div>
+    </div>
+  </section>
+
+  <section id="materials">
+    <div class="sec-head"><span class="num">07</span><h2>Additional Materials</h2></div>
+    <ul>
+      <li>Code, URDFs, and launch files: GitHub repo <code>zacharymcmullan/106aFinal</code> (private)</li>
+      <li>Design document: <code>DESIGN.md</code> in the repo</li>
+      <li>Quick start and test commands: <code>README.md</code> in the repo</li>
+      <li>CAD models for the laser mount: [links]</li>
+      <li>Datasheets (UR7e, laser pointer): [links]</li>
+    </ul>
+  </section>
+
+</main>
+
+<footer>PROJECT SUNFLOWER · TEAM [##] · EECS 106A/206A · FALL 2026</footer>
+
+</body>
+</html>
