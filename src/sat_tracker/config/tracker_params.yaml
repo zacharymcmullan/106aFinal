@@ -77,7 +77,7 @@ pointing_controller_node:
     laser_mode: "robotiq_socket"
     gripper_host: ""            # Empty -> uses EE106_UR_ROBOT_IP env var
     gripper_port: 63352
-    gripper_release_pos: 100    # Calibrate with `ros2 run sat_tracker calibrate_gripper`
+    gripper_release_pos: 130    # Calibrate with `ros2 run sat_tracker calibrate_gripper`
     gripper_press_pos: 160      # Lightly presses laser button when TRACKING
     gripper_force: 25           # Gentle grip force (0..255)
     gripper_speed: 150
