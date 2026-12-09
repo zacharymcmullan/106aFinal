@@ -160,6 +160,7 @@
     <h3>Chosen design</h3>
     <p>Two decoupled ROS 2 nodes. <code>ephemeris_manager_node</code> answers where the satellite is. <code>pointing_controller_node</code> answers how the UR7e should move. Pure-Python modules (<code>satellite_selector.py</code>, <code>kinematics_utils.py</code>) hold the orbital and kinematics logic, so they can be unit tested without ROS.</p>
     <p>The arm runs in 2-DOF turret mode. Four joints stay in a fixed, safe posture, and only the base pan and one wrist joint aim the laser. Satellite positions come from a cached CelesTrak Starlink file, propagated locally with <code>skyfield</code>.</p>
+    <p>A second package, <code>sat_vision</code> (in development, not yet in the repo), watches for physical obstructions. A wrist-mounted depth camera checks whether a cardboard cloud blocks the laser, and after several frames in a row it asks <code>sat_tracker</code> to switch satellites.</p>
     <h3>Trade-offs</h3>
     <table>
       <thead><tr><th>Choice</th><th>Alternative</th><th>Trade-off</th></tr></thead>
@@ -190,7 +191,7 @@
         <tr><td>Software: ROS 2, ur_robot_driver, skyfield, numpy, pytest</td><td>—</td><td>Control, orbital math, tests</td></tr>
       </tbody>
     </table>
-    <p><span class="ph">TODO: confirm whether the Logitech C922 camera and AR tags from the proposal are used</span></p>
+    <p>Camera: an Intel RealSense D435i mounted on the wrist, used by the sat_vision obstruction design. The Logitech C922 and AR tags from the proposal are not part of this design.</p>
     <h3>Software</h3>
     <div class="node-list">
       <div class="node"><code>ephemeris_manager_node</code><p>Loads the cached catalog and screens it over a 20-minute window for satellites entering the ceiling bounds. Propagates the active satellite at 20 Hz and publishes a unit ENU vector on <code>/sat_tracker/target_vector</code>. Keeps satellites with at least 30 s remaining. On obstruction, blacklists the current satellite for 120 s and picks a backup at least 25° away.</p></div>
@@ -206,6 +207,14 @@
       <li>Once it settles, it enters TRACKING, turns the laser on, and replans every 2 s.</li>
       <li>If an obstruction is reported, the ephemeris node blacklists the satellite, picks a backup at least 25° away, and the controller slews to it with the laser off.</li>
     </ol>
+    <h3>Obstruction detection (sat_vision, in development)</h3>
+    <ol>
+      <li>Cloud detection: color segmentation finds the black cardboard blob and publishes its outline.</li>
+      <li>Depth estimation: the outline is refined from depth and fit to a flat 3D polygon.</li>
+      <li>Mount transforms: the camera and laser mounts are published once as static TF, so the beam position follows the arm's live pose.</li>
+      <li>Obstruction check: the beam is tested against the polygon. Three hits in a row while tracking trigger a call to <code>/sat_tracker/obstruct_target</code>.</li>
+    </ol>
+    <p><span class="ph">TODO: push sat_vision to the repo and link it here</span></p>
   </section>
 
   <section id="results">
@@ -215,8 +224,9 @@
       <div class="tile"><div class="label">Ceiling error</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">target &lt; 2 cm (confirm)</div></div>
       <div class="tile"><div class="label">Switch time</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">target &lt; 1.5 s (confirm)</div></div>
       <div class="tile hit"><div class="label">Backup separation</div><div class="val">25°</div><div class="tgt">minimum, by design</div></div>
-      <div class="tile"><div class="label">Unit tests</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">repo target: 13 of 13</div></div>
+      <div class="tile"><div class="label">Unit tests</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">13 in repo, plus 28 in sat_vision</div></div>
     </div>
+    <p>sat_vision's geometry has 28 unit tests that run without ROS. Its full pipeline has run on the robot, but its depth-refined outline and depth range gate are not yet tested on hardware.</p>
     <div class="ph-block">TODO: add an RViz mock-hardware screenshot</div>
     <div class="ph-block">TODO: add the live demo video (tracking, obstruction, and switch)</div>
   </section>
@@ -228,8 +238,14 @@
     <h3>Difficulties</h3>
     <p><span class="ph">TODO: describe the difficulties you hit</span></p>
     <h3>Flaws, hacks, and improvements</h3>
-    <p><span class="ph">TODO: list flaws, hacks, and improvements</span></p>
-    <p>Future work from the repo: a camera on the arm to call the obstruction service automatically, and wiring the physical laser relay (<code>dry_run_io:=false</code>).</p>
+    <ul>
+      <li>Black cardboard is hard to separate from a dark background in color, and it can leave holes in the depth image.</li>
+      <li>The outline picks the card by median depth, so a background that fills the color region can be traced instead.</li>
+      <li>Only one obstacle is tracked per frame, and bent or bulky objects fall back to a flat polygon.</li>
+      <li>The mount offsets are placeholders until they are measured on the robot.</li>
+    </ul>
+    <p><span class="ph">TODO: add the sat_tracker flaws and hacks</span></p>
+    <p>Future work: predictive switching (test the beam's predicted path and switch before a cloud reaches it), remembering obstacles between frames, and wiring the physical laser relay (<code>dry_run_io:=false</code>).</p>
   </section>
 
   <section id="team">
