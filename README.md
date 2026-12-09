@@ -7,7 +7,7 @@ Turn on Camera:
 ros2 launch realsense2_camera rs_launch.py pointcloud.enable:=true rgb_camera.color_profile:=640x480x30 align_depth.enable:=true
 
 Set speed high enough to not jitter (set to 0.3 when done):
-ros2 service call /io_and_status_controller/set_speed_slider   ur_msgs/srv/SetSpeedSliderFraction "{speed_slider_fraction: 0.8}
+ros2 service call /io_and_status_controller/set_speed_slider   ur_msgs/srv/SetSpeedSliderFraction "{speed_slider_fraction: 0.8}"
 
 Launch:
 ros2 launch sat_tracker demo.launch.py
