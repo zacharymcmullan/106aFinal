@@ -14,6 +14,9 @@ def generate_launch_description() -> LaunchDescription:
     params_default = PathJoinSubstitution(
         [FindPackageShare("sat_tracker"), "config", "tracker_params.yaml"]
     )
+    vision_params_default = PathJoinSubstitution(
+        [FindPackageShare("sat_vision"), "config", "vision_params.yaml"]
+    )
 
     declare_args = [
         DeclareLaunchArgument(
@@ -70,6 +73,26 @@ def generate_launch_description() -> LaunchDescription:
             "time_scale",
             default_value="1.0",
             description="Simulation time multiplier when use_sim_time_offset is true",
+        ),
+        DeclareLaunchArgument(
+            "enable_vision",
+            default_value="false",
+            description="Include sat_vision obstruction detection launch",
+        ),
+        DeclareLaunchArgument(
+            "start_camera",
+            default_value="false",
+            description="Launch realsense2_camera from sat_vision (when enable_vision:=true)",
+        ),
+        DeclareLaunchArgument(
+            "require_tracking",
+            default_value="true",
+            description="Only confirm obstructions while pointing controller is TRACKING",
+        ),
+        DeclareLaunchArgument(
+            "vision_params_file",
+            default_value=vision_params_default,
+            description="Path to sat_vision YAML parameter file",
         ),
     ]
 
@@ -130,4 +153,20 @@ def generate_launch_description() -> LaunchDescription:
         ],
     )
 
-    return LaunchDescription([*declare_args, ur_control_launch, ephemeris_node, pointing_node])
+    sat_vision_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(
+            PathJoinSubstitution(
+                [FindPackageShare("sat_vision"), "launch", "sat_vision.launch.py"]
+            )
+        ),
+        condition=IfCondition(LaunchConfiguration("enable_vision")),
+        launch_arguments={
+            "params_file": LaunchConfiguration("vision_params_file"),
+            "start_camera": LaunchConfiguration("start_camera"),
+            "require_tracking": LaunchConfiguration("require_tracking"),
+        }.items(),
+    )
+
+    return LaunchDescription(
+        [*declare_args, ur_control_launch, ephemeris_node, pointing_node, sat_vision_launch]
+    )
