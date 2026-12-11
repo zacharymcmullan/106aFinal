@@ -124,9 +124,6 @@
     <div class="open-items">
       <h3>Open items before submission</h3>
       <ul>
-        <li>Confirm the success targets (2 cm, 1.5 s) still apply <span class="tag rec">REC</span></li>
-        <li>Confirm the Cory Hall location <span class="tag rec">REC</span></li>
-        <li>Push sat_vision to the repo, then link it in Build and Results <span class="tag rec">REC</span></li>
         <li>Node diagrams <span class="tag spec">SPEC</span></li>
         <li>All measured results, including sat_vision hardware tests <span class="tag spec">SPEC</span></li>
         <li>Conclusion text, and sat_tracker flaws and hacks <span class="tag spec">SPEC</span></li>
@@ -162,7 +159,6 @@
     <div class="sec-head"><span class="num">02</span><h2>Design</h2></div>
     <h3>Design criteria</h3>
     <p>Keep working with zero Wi-Fi on demo day, move the arm smoothly, keep the beam inside a calibrated ceiling window (pan 0° to 180°, elevation 50° to 82°), and turn the laser off whenever the robot is idle, slewing, or faulted. Recover from an obstruction by switching satellites.</p>
-    <p><span class="ph">TODO: confirm the 2 cm error and 1.5 s switch targets from the proposal still apply</span><span class="tag rec">REC</span></p>
     <h3>Chosen design</h3>
     <p>Two decoupled ROS 2 nodes. <code>ephemeris_manager_node</code> answers where the satellite is. <code>pointing_controller_node</code> answers how the UR7e should move. Pure-Python modules (<code>satellite_selector.py</code>, <code>kinematics_utils.py</code>) hold the orbital and kinematics logic, so they can be unit tested without ROS.</p>
     <p>The arm runs in 2-DOF turret mode. Four joints stay in a fixed, safe posture, and only the base pan and one wrist joint aim the laser. Pan follows azimuth, and wrist 1 is set to negative elevation. Satellite positions come from a cached CelesTrak Starlink file, propagated locally with <code>skyfield</code>.</p>
@@ -241,7 +237,6 @@
       <li>Switch: once the three-hit check passes, the tracker switches to a new satellite.</li>
     </ol>
     <p>sat_vision talks to the tracker through one service only, so the two packages share topics, one service, and the TF tree.</p>
-    <p><span class="ph">TODO: push sat_vision to the repo and link it here</span><span class="tag rec">REC</span></p>
   </section>
 
   <section id="results">
@@ -298,10 +293,11 @@
   <section id="materials">
     <div class="sec-head"><span class="num">07</span><h2>Additional Materials</h2></div>
     <ul>
-      <li>Code, URDFs, and launch files: GitHub repo <code>zacharymcmullan/106aFinal</code></li>
-      <li>Design document: <code>DESIGN.md</code> in the repo</li>
-      <li>Quick start and test commands: <code>README.md</code> in the repo</li>
-      <li>Laser mount CAD renders: <code>docs/images/</code> in the repo</li>
+      <li>Code, URDFs, and launch files: <a href="https://github.com/zacharymcmullan/106aFinal">GitHub repo <code>zacharymcmullan/106aFinal</code></a></li>
+      <li>Design document: <a href="https://github.com/zacharymcmullan/106aFinal/blob/main/DESIGN.md"><code>DESIGN.md</code></a></li>
+      <li>Quick start and test commands: <a href="https://github.com/zacharymcmullan/106aFinal/blob/main/README.md"><code>README.md</code></a></li>
+      <li>Laser mount CAD renders and photos: <a href="https://github.com/zacharymcmullan/106aFinal/tree/main/docs/images"><code>docs/images/</code></a></li>
+      <li>Unlisted demo video: <a href="https://youtu.be/jUWE6_WPIEk">YouTube</a></li>
       <li><span class="ph">TODO: datasheets (UR7e, laser pointer)</span><span class="tag spec">SPEC</span></li>
     </ul>
   </section>
