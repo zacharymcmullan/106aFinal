@@ -127,11 +127,11 @@
         <li>Confirm the success targets (2 cm, 1.5 s) still apply</li>
         <li>Confirm the laser model and power</li>
         <li>Push sat_vision to the repo, then link it in Build and Results</li>
-        <li>Photos, CAD, and node diagrams</li>
+        <li>Arm setup photo and node diagrams</li>
         <li>All measured results, including sat_vision hardware tests</li>
         <li>Conclusion text, and sat_tracker flaws and hacks</li>
         <li>Bios and major for Bhavita and Liam, and contributions for Aidan, Zachary, Roopa, Bhavita, and Liam</li>
-        <li>CAD and datasheet links</li>
+        <li>Datasheet links</li>
       </ul>
     </div>
   </section>
@@ -180,7 +180,19 @@
     <div class="sec-head"><span class="num">03</span><h2>Build</h2></div>
     <h3>Hardware</h3>
     <p>The UR7e carries the laser pointer on its flange. The laser is switched through the UR driver's <code>set_io</code> service. Logging-only mode (<code>dry_run_io:=true</code>) lets the software run before the laser relay is wired.</p>
-    <div class="ph-block">TODO: add photos and CAD of the laser mount and the arm setup</div>
+    <table style="width:auto;margin:1.4rem auto;border:0;border-collapse:separate;border-spacing:1.2rem .5rem">
+      <tr>
+        <td style="border:0;text-align:center;vertical-align:top;padding:0">
+          <img src="images/laser%20pointer%20CAD.png" alt="CAD model of the laser pointer holder and mounting bracket" style="display:block;margin:0 auto;height:380px;width:auto;border:1px solid var(--line);border-radius:8px;background:#fff">
+          <div style="color:var(--muted);font-size:.9rem;margin-top:.5rem">CAD model of the laser pointer holder and its mounting bracket.</div>
+        </td>
+        <td style="border:0;text-align:center;vertical-align:top;padding:0">
+          <img src="images/laser%20pointer%20holder%20integrated.png" alt="Laser pointer holder mounted on the UR7e arm" style="display:block;margin:0 auto;height:380px;width:auto;border:1px solid var(--line);border-radius:8px;background:#fff">
+          <div style="color:var(--muted);font-size:.9rem;margin-top:.5rem">The laser pointer holder, integrated on the UR7e arm.</div>
+        </td>
+      </tr>
+    </table>
+    <div class="ph-block">TODO: add a photo of the full arm setup</div>
     <h3>Parts</h3>
     <table>
       <thead><tr><th>Part</th><th>Qty</th><th>Purpose</th></tr></thead>
@@ -265,7 +277,7 @@
       <li>Code, URDFs, and launch files: GitHub repo <code>zacharymcmullan/106aFinal</code></li>
       <li>Design document: <code>DESIGN.md</code> in the repo</li>
       <li>Quick start and test commands: <code>README.md</code> in the repo</li>
-      <li><span class="ph">TODO: CAD models for the laser mount</span></li>
+      <li>Laser mount CAD renders: <code>docs/images/</code> in the repo</li>
       <li><span class="ph">TODO: datasheets (UR7e, laser pointer)</span></li>
     </ul>
   </section>
