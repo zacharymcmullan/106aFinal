@@ -59,6 +59,9 @@
   .ph::before { content:"\26A0  "; }
   .ph-block { display:block; border:3px solid #FFD60A; color:#FFD60A; font-family:"JetBrains Mono", monospace; font-size:.95rem; font-weight:800; padding:1.4rem; border-radius:8px; text-align:center; margin:1.2rem 0; text-transform:uppercase; background:repeating-linear-gradient(45deg, rgba(255,214,10,.12) 0 12px, rgba(0,0,0,0) 12px 24px); }
   .ph-block::before { content:"\26A0  OPEN ITEM: "; }
+  .tag { display:inline-block; font-family:"JetBrains Mono", monospace; font-size:.7rem; font-weight:700; padding:.1rem .4rem; border-radius:4px; margin:0 .3rem; letter-spacing:.04em; vertical-align:middle; }
+  .tag.spec { background:#64D2FF; color:#001018; }
+  .tag.rec { background:#BF5AF2; color:#fff; }
   .draft-banner { background:#FFD60A; border-bottom:3px solid #000; color:#1a1205; text-align:center; font-family:"JetBrains Mono", monospace; font-size:.82rem; font-weight:600; padding:.6rem 1rem; letter-spacing:.04em; }
   .open-items { border:1px solid var(--amber); border-radius:10px; padding:1rem 1.2rem; margin:1.5rem 0; }
   .open-items h3 { margin-top:0; color:var(--amber); }
@@ -76,7 +79,7 @@
 </head>
 <body>
 
-<div class="draft-banner">DRAFT · Items marked TODO are not finished yet and must be filled in before submission</div>
+<div class="draft-banner">DRAFT · Items marked TODO are not finished yet and must be filled in before submission · SPEC = explicitly required by the course spec · REC = recommended, not required</div>
 
 <header class="hero stars">
   <p class="kicker">EECS/MechE 106A · Fall 2026 · Team 23</p>
@@ -121,15 +124,15 @@
     <div class="open-items">
       <h3>Open items before submission</h3>
       <ul>
-        <li>Confirm the success targets (2 cm, 1.5 s) still apply</li>
-        <li>Confirm the laser model and power</li>
-        <li>Confirm the Cory Hall location</li>
-        <li>Push sat_vision to the repo, then link it in Build and Results</li>
-        <li>Arm setup photo and node diagrams</li>
-        <li>All measured results, including sat_vision hardware tests</li>
-        <li>Conclusion text, and sat_tracker flaws and hacks</li>
-        <li>Bios and major for Bhavita and Liam, and contributions for Aidan, Zachary, Roopa, Bhavita, and Liam</li>
-        <li>Datasheet links</li>
+        <li>Confirm the success targets (2 cm, 1.5 s) still apply <span class="tag rec">REC</span></li>
+        <li>Confirm the laser model and power <span class="tag spec">SPEC</span></li>
+        <li>Confirm the Cory Hall location <span class="tag rec">REC</span></li>
+        <li>Push sat_vision to the repo, then link it in Build and Results <span class="tag rec">REC</span></li>
+        <li>Node diagrams <span class="tag spec">SPEC</span></li>
+        <li>All measured results, including sat_vision hardware tests <span class="tag spec">SPEC</span></li>
+        <li>Conclusion text, and sat_tracker flaws and hacks <span class="tag spec">SPEC</span></li>
+        <li>Bios and major for Bhavita and Liam, and contributions for Aidan, Zachary, Roopa, Bhavita, and Liam <span class="tag spec">SPEC</span></li>
+        <li>Datasheet links <span class="tag spec">SPEC</span></li>
       </ul>
     </div>
   </section>
@@ -160,7 +163,7 @@
     <div class="sec-head"><span class="num">02</span><h2>Design</h2></div>
     <h3>Design criteria</h3>
     <p>Keep working with zero Wi-Fi on demo day, move the arm smoothly, keep the beam inside a calibrated ceiling window (pan 0° to 180°, elevation 50° to 82°), and turn the laser off whenever the robot is idle, slewing, or faulted. Recover from an obstruction by switching satellites.</p>
-    <p><span class="ph">TODO: confirm the 2 cm error and 1.5 s switch targets from the proposal still apply</span></p>
+    <p><span class="ph">TODO: confirm the 2 cm error and 1.5 s switch targets from the proposal still apply</span><span class="tag rec">REC</span></p>
     <h3>Chosen design</h3>
     <p>Two decoupled ROS 2 nodes. <code>ephemeris_manager_node</code> answers where the satellite is. <code>pointing_controller_node</code> answers how the UR7e should move. Pure-Python modules (<code>satellite_selector.py</code>, <code>kinematics_utils.py</code>) hold the orbital and kinematics logic, so they can be unit tested without ROS.</p>
     <p>The arm runs in 2-DOF turret mode. Four joints stay in a fixed, safe posture, and only the base pan and one wrist joint aim the laser. Pan follows azimuth, and wrist 1 is set to negative elevation. Satellite positions come from a cached CelesTrak Starlink file, propagated locally with <code>skyfield</code>.</p>
@@ -185,7 +188,7 @@
         <tr><td>IDLE / FAULT</td><td>Off</td><td>When the arm is out of bounds or the data drops</td></tr>
       </tbody>
     </table>
-    <p><span class="ph">TODO: add durability and efficiency results</span></p>
+    <p><span class="ph">TODO: add durability and efficiency results</span><span class="tag spec">SPEC</span></p>
   </section>
 
   <section id="implementation">
@@ -204,13 +207,12 @@
         </td>
       </tr>
     </table>
-    <div class="ph-block">TODO: add a photo of the full arm setup</div>
-    <h3>Parts</h3>
+        <h3>Parts</h3>
     <table>
       <thead><tr><th>Part</th><th>Qty</th><th>Purpose</th></tr></thead>
       <tbody>
         <tr><td>Universal Robots UR7e with parallel gripper</td><td>1</td><td>Pointing actuator</td></tr>
-        <tr><td>Laser pointer <span class="ph">TODO: confirm model and power (5 mW in proposal)</span></td><td>1</td><td>Visualizes the tracked satellite direction</td></tr>
+        <tr><td>Laser pointer <span class="ph">TODO: confirm model and power (5 mW in proposal)</span><span class="tag spec">SPEC</span></td><td>1</td><td>Visualizes the tracked satellite direction</td></tr>
         <tr><td>3D-printed laser adapter</td><td>1</td><td>Holds the laser in the gripper</td></tr>
         <tr><td>Software: ROS 2, ur_robot_driver, skyfield, numpy, pytest</td><td>—</td><td>Control, orbital math, tests</td></tr>
       </tbody>
@@ -222,7 +224,7 @@
       <div class="node"><code>pointing_controller_node</code><p>Converts ENU vectors into the UR7e base frame using the room yaw offset (59.0°). Runs IDLE, SLEWING, TRACKING, and FAULT on <code>/pointing_controller/state</code>. In tracking it predicts 3 s ahead and replans every 2 s, or sooner if error exceeds 1.5°.</p></div>
     </div>
     <p>Also: <code>sat_tracker.launch.py</code> starts both nodes with an optional UR driver, and <code>config/tracker_params.yaml</code> holds the lab coordinates (37.87493° N, 122.25783° W), ceiling bounds, and motion tuning.</p>
-    <div class="ph-block">TODO: add the node graph and flow chart</div>
+    <div class="ph-block">TODO: add the node graph and flow chart</div><span class="tag spec">SPEC</span>
     <h3>How the system works</h3>
     <ol>
       <li>The ephemeris node loads or refreshes <code>starlink.csv</code> and finds satellites that will cross the ceiling window.</li>
@@ -240,20 +242,20 @@
       <li>Switch: once the three-hit check passes, the tracker switches to a new satellite.</li>
     </ol>
     <p>sat_vision talks to the tracker through one service only, so the two packages share topics, one service, and the TF tree.</p>
-    <p><span class="ph">TODO: push sat_vision to the repo and link it here</span></p>
+    <p><span class="ph">TODO: push sat_vision to the repo and link it here</span><span class="tag rec">REC</span></p>
   </section>
 
   <section id="results">
     <div class="sec-head"><span class="num">04</span><h2>Results</h2></div>
     <p>The repo is marked Pre-Laser Complete. Report offline selection results, mock hardware runs, and live tests as they happen.</p>
     <div class="tiles">
-      <div class="tile"><div class="label">Ceiling error</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">target &lt; 2 cm (confirm)</div></div>
-      <div class="tile"><div class="label">Switch time</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">target &lt; 1.5 s (confirm)</div></div>
+      <div class="tile"><div class="label">Ceiling error</div><div class="val"><span class="ph">TODO</span><span class="tag spec">SPEC</span></div><div class="tgt">target &lt; 2 cm (confirm)</div></div>
+      <div class="tile"><div class="label">Switch time</div><div class="val"><span class="ph">TODO</span><span class="tag spec">SPEC</span></div><div class="tgt">target &lt; 1.5 s (confirm)</div></div>
       <div class="tile hit"><div class="label">Backup separation</div><div class="val">25°</div><div class="tgt">minimum, by design</div></div>
-      <div class="tile"><div class="label">Unit tests</div><div class="val"><span class="ph">TODO</span></div><div class="tgt">13 in repo, plus 28 in sat_vision</div></div>
+      <div class="tile"><div class="label">Unit tests</div><div class="val"><span class="ph">TODO</span><span class="tag spec">SPEC</span></div><div class="tgt">13 in repo, plus 28 in sat_vision</div></div>
     </div>
     <p>sat_vision's geometry has 28 unit tests that run without ROS. Its full pipeline has run on the robot, but its depth-refined outline and depth range gate are not yet tested on hardware.</p>
-    <div class="ph-block">TODO: add an RViz mock-hardware screenshot</div>
+    <div class="ph-block">TODO: add an RViz mock-hardware screenshot</div><span class="tag spec">SPEC</span>
     <figure style="margin:1.2rem 0">
       <iframe style="display:block;width:100%;max-width:720px;aspect-ratio:16/9;height:auto;margin:0 auto;border:1px solid var(--line);border-radius:8px" src="https://www.youtube.com/embed/jUWE6_WPIEk" title="Project Sunflower live demo" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
       <figcaption style="color:var(--muted);font-size:.9rem;margin-top:.5rem;text-align:center">Live demo: tracking, obstruction, and switch.</figcaption>
@@ -263,7 +265,7 @@
   <section id="conclusion">
     <div class="sec-head"><span class="num">05</span><h2>Conclusion</h2></div>
     <h3>Results against design criteria</h3>
-    <p><span class="ph">TODO: write once results are measured</span></p>
+    <p><span class="ph">TODO: write once results are measured</span><span class="tag spec">SPEC</span></p>
     <h3>Difficulties</h3>
     <ul>
       <li>The original satellite API (N2YO) hit rate limits. The team fixed this by caching the large CelesTrak CSV and processing it offline.</li>
@@ -278,7 +280,7 @@
       <li>The mount offsets are placeholders until they are measured on the robot.</li>
       <li>Lighting changes affect how accurately perception picks out the cloud.</li>
     </ul>
-    <p><span class="ph">TODO: add the sat_tracker flaws and hacks</span></p>
+    <p><span class="ph">TODO: add the sat_tracker flaws and hacks</span><span class="tag spec">SPEC</span></p>
     <p>Future work: predictive switching (test the beam's predicted path and switch before a cloud reaches it), remembering obstacles between frames, and wiring the physical laser relay (<code>dry_run_io:=false</code>).</p>
     <p>Better mount constraints would let the laser switch states faster and handle more cycles, and better hardware would let perception identify a wider range of obstructions.</p>
   </section>
@@ -286,11 +288,11 @@
   <section id="team">
     <div class="sec-head"><span class="num">06</span><h2>Team</h2></div>
     <div class="team-grid">
-      <div class="member"><div class="name">Aidan Jones</div><div class="role">Mechanical Engineering</div><p>Interested in robotics for aerospace applications. Experienced in CAD, thermal mechanics, and mechatronics.</p><p><span class="ph">TODO: contributions</span></p></div>
-      <div class="member"><div class="name">Zachary McMullan</div><div class="role">EECS, fourth year</div><p>Interested in systems programming and kernel development.</p><p><span class="ph">TODO: confirm and add contributions</span></p></div>
-      <div class="member"><div class="name">Roopa Srinivas</div><div class="role">EECS, fourth year</div><p>Interested in robotics that solve real problems, with a long-term goal in surgical robotics.</p><p><span class="ph">TODO: contributions</span></p></div>
-      <div class="member"><div class="name">Bhavita Peddi</div><div class="role"><span class="ph">TODO: major</span></div><p><span class="ph">TODO: bio</span></p><p><span class="ph">TODO: contributions</span></p></div>
-      <div class="member"><div class="name">Liam Carrig Newsam</div><div class="role"><span class="ph">TODO: major</span></div><p><span class="ph">TODO: bio</span></p><p><span class="ph">TODO: contributions</span></p></div>
+      <div class="member"><div class="name">Aidan Jones</div><div class="role">Mechanical Engineering</div><p>Interested in robotics for aerospace applications. Experienced in CAD, thermal mechanics, and mechatronics.</p><p><span class="ph">TODO: contributions</span><span class="tag spec">SPEC</span></p></div>
+      <div class="member"><div class="name">Zachary McMullan</div><div class="role">EECS, fourth year</div><p>Interested in systems programming and kernel development.</p><p><span class="ph">TODO: confirm and add contributions</span><span class="tag spec">SPEC</span></p></div>
+      <div class="member"><div class="name">Roopa Srinivas</div><div class="role">EECS, fourth year</div><p>Interested in robotics that solve real problems, with a long-term goal in surgical robotics.</p><p><span class="ph">TODO: contributions</span><span class="tag spec">SPEC</span></p></div>
+      <div class="member"><div class="name">Bhavita Peddi</div><div class="role"><span class="ph">TODO: major</span><span class="tag spec">SPEC</span></div><p><span class="ph">TODO: bio</span><span class="tag spec">SPEC</span></p><p><span class="ph">TODO: contributions</span><span class="tag spec">SPEC</span></p></div>
+      <div class="member"><div class="name">Liam Carrig Newsam</div><div class="role"><span class="ph">TODO: major</span><span class="tag spec">SPEC</span></div><p><span class="ph">TODO: bio</span><span class="tag spec">SPEC</span></p><p><span class="ph">TODO: contributions</span><span class="tag spec">SPEC</span></p></div>
     </div>
   </section>
 
@@ -301,7 +303,7 @@
       <li>Design document: <code>DESIGN.md</code> in the repo</li>
       <li>Quick start and test commands: <code>README.md</code> in the repo</li>
       <li>Laser mount CAD renders: <code>docs/images/</code> in the repo</li>
-      <li><span class="ph">TODO: datasheets (UR7e, laser pointer)</span></li>
+      <li><span class="ph">TODO: datasheets (UR7e, laser pointer)</span><span class="tag spec">SPEC</span></li>
     </ul>
   </section>
 
