@@ -105,7 +105,6 @@
 <nav>
   <ul>
     <li><a href="#open">Open items</a></li>
-    <li><a href="#video">Video</a></li>
     <li><a href="#intro">01 Intro</a></li>
     <li><a href="#design">02 Design</a></li>
     <li><a href="#implementation">03 Build</a></li>
@@ -122,10 +121,9 @@
     <div class="open-items">
       <h3>Open items before submission</h3>
       <ul>
-        <li>Demo video link and live demo footage</li>
-        <li>Real-world applications</li>
         <li>Confirm the success targets (2 cm, 1.5 s) still apply</li>
         <li>Confirm the laser model and power</li>
+        <li>Confirm the Cory Hall location</li>
         <li>Push sat_vision to the repo, then link it in Build and Results</li>
         <li>Arm setup photo and node diagrams</li>
         <li>All measured results, including sat_vision hardware tests</li>
@@ -136,20 +134,26 @@
     </div>
   </section>
 
-  <section id="video">
-    <div class="sec-head"><span class="num">▶</span><h2>Project Video</h2></div>
-    <p>Describe the purpose of the project and show it in action.</p>
-    <div class="ph-block">TODO: embed the project video (YouTube or other host)</div>
-  </section>
-
   <section id="intro">
     <div class="sec-head"><span class="num">01</span><h2>Introduction</h2></div>
     <h3>End goal</h3>
     <p>The goal is a 10-minute indoor demo in which a fixed Universal Robots UR7e arm, with a flange-mounted laser pointer, keeps the laser on real Starlink satellites as they cross a calibrated ceiling half-circle. When an obstruction is reported, the system switches to a backup satellite at least 25° away.</p>
+    <p>We have three goals:</p>
+    <ol>
+      <li><strong>Track:</strong> follow live Starlink satellites above Cory Hall and project a laser spot onto the ceiling.</li>
+      <li><strong>Keep on target:</strong> hold the beam on the chosen satellite while it moves across the sky.</li>
+      <li><strong>Hand off:</strong> when a cloud blocks the beam or the satellite moves out of bounds, switch to a backup satellite at least 25° away.</li>
+    </ol>
     <h3>Why it is interesting</h3>
     <p>Satellite passes are fast and curved, and the arm has to follow them smoothly without leaving its safe workspace. The system works with no Wi-Fi on demo day, so satellite positions are computed locally from a cached catalog. Smooth motion, safety clamping, and reliable switching between targets matter more than arc-second precision.</p>
     <h3>Real-world robotics applications</h3>
-    <p><span class="ph">TODO: list real-world applications</span></p>
+    <p>Most satellite ground antennas today are either fixed or only cover part of the sky. A fixed dish can only receive from satellites that happen to pass through its field of view, and it can't choose which satellite to follow. A movable dish on a robot arm could pick a specific satellite, follow it across the sky, and switch to a backup when the first one is blocked or drops out of range. That matters for low-orbit constellations like Starlink, where any one satellite is only overhead for a few minutes.</p>
+    <p>The same pointing and tracking problem shows up in other places:</p>
+    <ul>
+      <li><strong>Free-space optical links,</strong> where a narrow laser beam has to stay aligned with a moving receiver.</li>
+      <li><strong>Portable ground terminals</strong> on vehicles or in disaster areas, where the dish needs to be aimed quickly without a permanent install.</li>
+      <li><strong>Lab testing of satellite hardware,</strong> where a robot can move an antenna or sensor along a satellite's path to test it without launching anything.</li>
+    </ul>
   </section>
 
   <section id="design">
@@ -159,7 +163,7 @@
     <p><span class="ph">TODO: confirm the 2 cm error and 1.5 s switch targets from the proposal still apply</span></p>
     <h3>Chosen design</h3>
     <p>Two decoupled ROS 2 nodes. <code>ephemeris_manager_node</code> answers where the satellite is. <code>pointing_controller_node</code> answers how the UR7e should move. Pure-Python modules (<code>satellite_selector.py</code>, <code>kinematics_utils.py</code>) hold the orbital and kinematics logic, so they can be unit tested without ROS.</p>
-    <p>The arm runs in 2-DOF turret mode. Four joints stay in a fixed, safe posture, and only the base pan and one wrist joint aim the laser. Satellite positions come from a cached CelesTrak Starlink file, propagated locally with <code>skyfield</code>.</p>
+    <p>The arm runs in 2-DOF turret mode. Four joints stay in a fixed, safe posture, and only the base pan and one wrist joint aim the laser. Pan follows azimuth, and wrist 1 is set to negative elevation. Satellite positions come from a cached CelesTrak Starlink file, propagated locally with <code>skyfield</code>.</p>
     <p>A second package, <code>sat_vision</code> (in development, not yet in the repo), watches for physical obstructions. A wrist-mounted depth camera checks whether a cardboard cloud blocks the laser, and after several frames in a row it asks <code>sat_tracker</code> to switch satellites.</p>
     <h3>Trade-offs</h3>
     <table>
@@ -172,7 +176,15 @@
       </tbody>
     </table>
     <h3>Robustness</h3>
-    <p>Software limits clamp pan to [0°, 180°] and wrist tilt to [−85°, 5°]. A 1.5 s watchdog on joint states and the target vector puts the controller in FAULT and turns the laser off. Slew speed is capped at 25°/s.</p>
+    <p>Software limits clamp pan to [0°, 180°], which protects cables and people, and wrist tilt to [−85°, 5°]. A 1.5 s watchdog on joint states and the target vector puts the controller in FAULT and turns the laser off. Slew speed is capped at 25°/s.</p>
+    <table>
+      <thead><tr><th>Mode</th><th>Laser</th><th>When</th></tr></thead>
+      <tbody>
+        <tr><td>SLEWING</td><td>Off</td><td>Fast move to a new target, with the laser off while sweeping</td></tr>
+        <tr><td>TRACKING</td><td>On</td><td>Once the arm settles, using smooth predictive splines</td></tr>
+        <tr><td>IDLE / FAULT</td><td>Off</td><td>When the arm is out of bounds or the data drops</td></tr>
+      </tbody>
+    </table>
     <p><span class="ph">TODO: add durability and efficiency results</span></p>
   </section>
 
@@ -222,10 +234,12 @@
     <h3>Obstruction detection (sat_vision, in development)</h3>
     <ol>
       <li>Cloud detection: color segmentation finds the black cardboard blob and publishes its outline.</li>
-      <li>Depth estimation: the outline is refined from depth and fit to a flat 3D polygon.</li>
+      <li>Depth estimation: the outline is refined from depth by masking out points far from the majority mean depth, then fit to a flat 3D polygon. Its coordinates are transformed into the base_link frame.</li>
       <li>Mount transforms: the camera and laser mounts are published once as static TF, so the beam position follows the arm's live pose.</li>
       <li>Obstruction check: the beam is tested against the polygon. Three hits in a row while tracking trigger a call to <code>/sat_tracker/obstruct_target</code>.</li>
+      <li>Switch: once the three-hit check passes, the tracker switches to a new satellite.</li>
     </ol>
+    <p>sat_vision talks to the tracker through one service only, so the two packages share topics, one service, and the TF tree.</p>
     <p><span class="ph">TODO: push sat_vision to the repo and link it here</span></p>
   </section>
 
@@ -240,7 +254,10 @@
     </div>
     <p>sat_vision's geometry has 28 unit tests that run without ROS. Its full pipeline has run on the robot, but its depth-refined outline and depth range gate are not yet tested on hardware.</p>
     <div class="ph-block">TODO: add an RViz mock-hardware screenshot</div>
-    <div class="ph-block">TODO: add the live demo video (tracking, obstruction, and switch)</div>
+    <figure style="margin:1.2rem 0">
+      <iframe style="display:block;width:100%;max-width:720px;aspect-ratio:16/9;height:auto;margin:0 auto;border:1px solid var(--line);border-radius:8px" src="https://www.youtube.com/embed/jUWE6_WPIEk" title="Project Sunflower live demo" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
+      <figcaption style="color:var(--muted);font-size:.9rem;margin-top:.5rem;text-align:center">Live demo: tracking, obstruction, and switch.</figcaption>
+    </figure>
   </section>
 
   <section id="conclusion">
@@ -248,16 +265,22 @@
     <h3>Results against design criteria</h3>
     <p><span class="ph">TODO: write once results are measured</span></p>
     <h3>Difficulties</h3>
-    <p><span class="ph">TODO: describe the difficulties you hit</span></p>
+    <ul>
+      <li>The original satellite API (N2YO) hit rate limits. The team fixed this by caching the large CelesTrak CSV and processing it offline.</li>
+      <li>Adapting to the UR7e gripper: the laser needed a rigid mount, which was fixed by iterating on the gripper and supported by simulation.</li>
+      <li>Perception accuracy changes with lighting conditions.</li>
+    </ul>
     <h3>Flaws, hacks, and improvements</h3>
     <ul>
       <li>Black cardboard is hard to separate from a dark background in color, and it can leave holes in the depth image.</li>
       <li>The outline picks the card by median depth, so a background that fills the color region can be traced instead.</li>
       <li>Only one obstacle is tracked per frame, and bent or bulky objects fall back to a flat polygon.</li>
       <li>The mount offsets are placeholders until they are measured on the robot.</li>
+      <li>Lighting changes affect how accurately perception picks out the cloud.</li>
     </ul>
     <p><span class="ph">TODO: add the sat_tracker flaws and hacks</span></p>
     <p>Future work: predictive switching (test the beam's predicted path and switch before a cloud reaches it), remembering obstacles between frames, and wiring the physical laser relay (<code>dry_run_io:=false</code>).</p>
+    <p>Better mount constraints would let the laser switch states faster and handle more cycles, and better hardware would let perception identify a wider range of obstructions.</p>
   </section>
 
   <section id="team">
