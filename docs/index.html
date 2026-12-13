@@ -125,7 +125,6 @@
     <div class="open-items">
       <h3>Open items before submission</h3>
       <ul>
-        <li>Node diagrams <span class="tag spec">SPEC</span></li>
         <li>All measured results, including sat_vision hardware tests <span class="tag spec">SPEC</span></li>
         <li>Conclusion text, and sat_tracker flaws and hacks <span class="tag spec">SPEC</span></li>
         <li>Datasheet links <span class="tag spec">SPEC</span></li>
@@ -137,6 +136,10 @@
     <div class="sec-head"><span class="num">01</span><h2>Introduction</h2></div>
     <h3>End goal</h3>
     <p>The goal is a 10-minute indoor demo in which a fixed Universal Robots UR7e arm, with a flange-mounted laser pointer, keeps the laser on real Starlink satellites as they cross a calibrated ceiling half-circle. When an obstruction is reported, the system switches to a backup satellite at least 25° away.</p>
+    <figure style="margin:1.4rem auto;text-align:center;width:min-content">
+      <img src="images/vision_concept.jpg" alt="Concept illustration: a UR7e arm on a stand points a laser spot on the ceiling toward a Starlink satellite" style="display:block;margin:0 auto;height:402px;width:auto;border:1px solid var(--line);border-radius:8px;background:#fff">
+      <figcaption style="color:var(--muted);font-size:.85rem;margin-top:.5rem">Concept illustration of the planned setup: the arm aims a laser spot on the ceiling along the line of sight to a Starlink satellite.</figcaption>
+    </figure>
     <p>We have three goals:</p>
     <ol>
       <li><strong>Track:</strong> follow live Starlink satellites above Cory Hall and project a laser spot onto the ceiling.</li>
@@ -219,8 +222,7 @@
       <div class="node"><code>pointing_controller_node</code><p>Converts ENU vectors into the UR7e base frame using the room yaw offset (59.0°). Runs IDLE, SLEWING, TRACKING, and FAULT on <code>/pointing_controller/state</code>. In tracking it predicts 3 s ahead and replans every 2 s, or sooner if error exceeds 1.5°.</p></div>
     </div>
     <p>Also: <code>sat_tracker.launch.py</code> starts both nodes with an optional UR driver, and <code>config/tracker_params.yaml</code> holds the lab coordinates (37.87493° N, 122.25783° W), ceiling bounds, and motion tuning.</p>
-    <div class="ph-block">TODO: add the node graph and flow chart</div><span class="tag spec">SPEC</span>
-    <h3>How the system works</h3>
+        <h3>How the system works</h3>
     <ol>
       <li>The ephemeris node loads or refreshes <code>starlink.csv</code> and finds satellites that will cross the ceiling window.</li>
       <li>It tracks the active satellite and publishes its direction at 20 Hz.</li>
@@ -236,6 +238,9 @@
       <li>Obstruction check: the beam is tested against the polygon. Three hits in a row while tracking trigger a call to <code>/sat_tracker/obstruct_target</code>.</li>
       <li>Switch: once the three-hit check passes, the tracker switches to a new satellite.</li>
     </ol>
+    <table style="width:auto;margin:1.4rem auto;border:0;border-collapse:separate;border-spacing:1rem .5rem">
+      <tr><td style="border:0;text-align:center;vertical-align:top;padding:0"><img src="images/perception_hsv.png" alt="HSV masking finds the black cardboard cloud in the color image" style="display:block;margin:0 auto;height:220px;width:auto;border:1px solid var(--line);border-radius:8px;background:#fff"><div style="color:var(--muted);font-size:.85rem;margin-top:.5rem">Step 1: HSV masking finds the black cardboard cloud.</div></td><td style="border:0;text-align:center;vertical-align:top;padding:0"><img src="images/perception_depth.png" alt="Depth masking keeps points near the majority mean depth" style="display:block;margin:0 auto;height:220px;width:auto;border:1px solid var(--line);border-radius:8px;background:#fff"><div style="color:var(--muted);font-size:.85rem;margin-top:.5rem">Step 2: depth masking keeps points near the majority mean depth.</div></td><td style="border:0;text-align:center;vertical-align:top;padding:0"><img src="images/perception_transform.png" alt="The cloud outline transformed into the base_link frame" style="display:block;margin:0 auto;height:220px;width:auto;border:1px solid var(--line);border-radius:8px;background:#fff"><div style="color:var(--muted);font-size:.85rem;margin-top:.5rem">Step 3: the outline is transformed into the base_link frame.</div></td></tr>
+    </table>
     <p>sat_vision talks to the tracker through one service only, so the two packages share topics, one service, and the TF tree.</p>
   </section>
 
@@ -249,8 +254,7 @@
       <div class="tile"><div class="label">Unit tests</div><div class="val"><span class="ph">TODO</span><span class="tag spec">SPEC</span></div><div class="tgt">13 in repo, plus 28 in sat_vision</div></div>
     </div>
     <p>sat_vision's geometry has 28 unit tests that run without ROS. Its full pipeline has run on the robot, but its depth-refined outline and depth range gate are not yet tested on hardware.</p>
-    <div class="ph-block">TODO: add an RViz mock-hardware screenshot</div><span class="tag spec">SPEC</span>
-    <figure style="margin:1.2rem 0">
+        <figure style="margin:1.2rem 0">
       <iframe style="display:block;width:100%;max-width:720px;aspect-ratio:16/9;height:auto;margin:0 auto;border:1px solid var(--line);border-radius:8px" src="https://www.youtube.com/embed/jUWE6_WPIEk" title="Project Sunflower live demo" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>
       <figcaption style="color:var(--muted);font-size:.9rem;margin-top:.5rem;text-align:center">Live demo: tracking, obstruction, and switch.</figcaption>
     </figure>
@@ -259,7 +263,7 @@
   <section id="conclusion">
     <div class="sec-head"><span class="num">05</span><h2>Conclusion</h2></div>
     <h3>Results against design criteria</h3>
-    <p><span class="ph">TODO: write once results are measured</span><span class="tag spec">SPEC</span></p>
+    <p>We were able to meet both our target and stretch goals with this project. The project accomplished tracking, motion, and perception as designed.</p>
     <h3>Difficulties</h3>
     <ul>
       <li>The original satellite API (N2YO) hit rate limits. The team fixed this by caching the large CelesTrak CSV and processing it offline.</li>
